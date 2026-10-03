@@ -11,6 +11,8 @@ import win32clipboard
 import docx
 import requests
 import json
+import utils
+import threading
 
 root = logging.getLogger()
 root.handlers.clear()
@@ -199,48 +201,51 @@ def send():
 
 def process():
     global messages
-    thinking = False
-    collectors = {}
-    order = []
-    temp = ""
-    for result in send():
-        if not thinking and result[0] != "":
-            print("\n--------Thinking--------\n")
-            thinking = True
-        if thinking and result[0] != "":
-            print(result[0], end="")
-        if thinking and result[0] == "":
-            print("\n--------End-Thinking--------\n")
-            thinking = False
-        if result[1] != "":
-            print(result[1], end="")
-            temp += result[1]
-        if result[2]:
-            for tc in result[2]:
-                idx = tc.index if tc.index is not None else 0
-                if idx not in collectors:
-                    collectors[idx] = {"name": "", "id": "", "params": "", "index": idx, "assist": ""}
-                    order.append(idx)
-                c = collectors[idx]
-                if tc.function and tc.function.name:
-                    c["name"] = tc.function.name
-                if tc.id:
-                    c["id"] = tc.id
-                if tc.function and tc.function.arguments:
-                    c["params"] += tc.function.arguments
-                if c["assist"] == "":
-                    c["assist"] = temp
-                    temp = ""
-    result_list = [collectors[i] for i in order]
-    if result_list:
-        result_list[0]["assist"] = temp
-    elif temp:
-        messages.append({"role": "assistant", "content": temp})
-    print("\n==============\n")
-    root.debug(result_list)
-    for c in result_list:
-        messages.append(generate_assistant(c))
-    return result_list
+    while True:
+        utils.backend_run.wait()
+        utils.backend_run.clear()
+        thinking = False
+        collectors = {}
+        order = []
+        temp = ""
+        for result in send():
+            if not thinking and result[0] != "":
+                print("\n--------Thinking--------\n")
+                thinking = True
+            if thinking and result[0] != "":
+                print(result[0], end="")
+            if thinking and result[0] == "":
+                print("\n--------End-Thinking--------\n")
+                thinking = False
+            if result[1] != "":
+                print(result[1], end="")
+                temp += result[1]
+            if result[2]:
+                for tc in result[2]:
+                    idx = tc.index if tc.index is not None else 0
+                    if idx not in collectors:
+                        collectors[idx] = {"name": "", "id": "", "params": "", "index": idx, "assist": ""}
+                        order.append(idx)
+                    c = collectors[idx]
+                    if tc.function and tc.function.name:
+                        c["name"] = tc.function.name
+                    if tc.id:
+                        c["id"] = tc.id
+                    if tc.function and tc.function.arguments:
+                        c["params"] += tc.function.arguments
+                    if c["assist"] == "":
+                        c["assist"] = temp
+                        temp = ""
+        result_list = [collectors[i] for i in order]
+        if result_list:
+            result_list[0]["assist"] = temp
+        elif temp:
+            messages.append({"role": "assistant", "content": temp})
+        print("\n==============\n")
+        root.debug(result_list)
+        for c in result_list:
+            messages.append(generate_assistant(c))
+        utils.output_pipe.put(result_list)
 
 def generate_assistant(collect):
     assistant_msg = {
@@ -288,7 +293,9 @@ def main():
                 root.info("已退出")
                 break
         try:
-            pending = process()
+            utils.backend_run.set()
+            process()
+            pending = utils.output_pipe.get()
         except openai.APIConnectionError:
             print("\n--------\n 网络异常 \n--------\n")
             root.debug(f"full messages: {str(messages)}")
