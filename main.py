@@ -10,6 +10,7 @@ import logging
 import win32clipboard
 import docx
 import requests
+import json
 
 root = logging.getLogger()
 root.handlers.clear()
@@ -164,12 +165,13 @@ def balance_process(collect):
         }
         payload = {}
         data = requests.request("GET",url,headers=headers,data=payload)
-        _data = ast.literal_eval(data.text)
+        _data = json.loads(data.text)["balance_infos"][0]
         currency = _data["currency"]
         total = _data["total_balance"]
         result = f"用户API当前剩余余额: {total} {currency}"
     else:
-        result = f"当前API端点: {con_core["url"]} 程序尚未适配余额查询"
+        result = f"当前API端点: {con_core["url"]} 暂时无法查询余额"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content":result})
 
 def image_expire(messages:list, expire_window:int = 10):
     for i in range(len(messages)):
@@ -200,6 +202,7 @@ def process():
     thinking = False
     collectors = {}
     order = []
+    temp = ""
     for result in send():
         if not thinking and result[0] != "":
             print("\n--------Thinking--------\n")
@@ -211,6 +214,7 @@ def process():
             thinking = False
         if result[1] != "":
             print(result[1], end="")
+            temp += result[1]
         if result[2]:
             for tc in result[2]:
                 idx = tc.index if tc.index is not None else 0
@@ -224,9 +228,14 @@ def process():
                     c["id"] = tc.id
                 if tc.function and tc.function.arguments:
                     c["params"] += tc.function.arguments
+                if c["assist"] == "":
+                    c["assist"] = temp
+                    temp = ""
     result_list = [collectors[i] for i in order]
     if result_list:
-        result_list[0]["assist"] = ""
+        result_list[0]["assist"] = temp
+    elif temp:
+        messages.append({"role": "assistant", "content": temp})
     print("\n==============\n")
     root.debug(result_list)
     for c in result_list:
@@ -275,6 +284,8 @@ def main():
             dat = input(">")
             messages.append({"role": "user", "content": dat})
             if dat == "":
+                root.debug(f"full messages: {str(messages)}")
+                root.info("已退出")
                 break
         try:
             pending = process()
