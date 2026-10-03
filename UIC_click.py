@@ -1,4 +1,6 @@
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageGrab
+import PIL
+import time
 
 def draw_grid(region_img, rows=4, cols=4):
     img = region_img.copy()
@@ -22,6 +24,16 @@ def draw_grid(region_img, rows=4, cols=4):
 
     return img
 
+def crop_cell(full_img, cell, rows=4, cols=4):
+    r = ord(cell[0]) - 65        
+    c = int(cell[1:]) - 1         
+    w, h = full_img.size
+    x0 = int(c * w / cols)
+    y0 = int(r * h / rows)
+    x1 = int((c + 1) * w / cols)
+    y1 = int((r + 1) * h / rows)
+    return (x0, y0), full_img.crop((x0, y0, x1, y1))
+
 def draw_dots(region_img, dot_radius=4, color=(255, 0, 0, 120)):  
     img = region_img.convert("RGBA")
     overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -44,3 +56,17 @@ def draw_dots(region_img, dot_radius=4, color=(255, 0, 0, 120)):
 
     img = Image.alpha_composite(img, overlay)
     return img.convert("RGB"), points
+
+def entrance():
+    full_img = ImageGrab.grab()
+    full_img.show()
+
+    grided = draw_grid(full_img)
+    grided.show()
+    pos,croped = crop_cell(full_img,"A3")
+    croped.show()
+    dotted,pt = draw_dots(croped)
+    dotted.show()
+
+if __name__ == "__main__":
+    entrance()
