@@ -1,0 +1,13 @@
+FSEnv
+__pycache__
+.vscode
+project_archive
+prompt_ver
+temp
+config.yaml
+crop.png
+dotted.png
+image.png
+full.png
+grid.png
+log.log
