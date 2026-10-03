@@ -13,6 +13,7 @@ import requests
 import json
 import utils
 import threading
+import console
 
 root = logging.getLogger()
 root.handlers.clear()
@@ -20,6 +21,7 @@ fh = logging.FileHandler('./log.log', encoding='utf-8', mode="w")
 fh.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s', datefmt='%H:%M:%S'))
 root.setLevel(logging.DEBUG)
 root.addHandler(fh)
+renderer = console.Renderer()
 
 if os.path.exists("./config.yaml"):
     with open("./config.yaml", "r", encoding="utf-8") as f:
@@ -204,21 +206,17 @@ def process():
     while True:
         utils.backend_run.wait()
         utils.backend_run.clear()
-        thinking = False
         collectors = {}
         order = []
         temp = ""
+        thinking = False
+        renderer.reset()
         for result in send():
+            renderer.buf(result)
+            renderer.print() 
             if not thinking and result[0] != "":
-                print("\n--------Thinking--------\n")
                 thinking = True
-            if thinking and result[0] != "":
-                print(result[0], end="")
-            if thinking and result[0] == "":
-                print("\n--------End-Thinking--------\n")
-                thinking = False
             if result[1] != "":
-                print(result[1], end="")
                 temp += result[1]
             if result[2]:
                 for tc in result[2]:
@@ -236,12 +234,12 @@ def process():
                     if c["assist"] == "":
                         c["assist"] = temp
                         temp = ""
+        renderer.flush()  
         result_list = [collectors[i] for i in order]
         if result_list:
             result_list[0]["assist"] = temp
         elif temp:
             messages.append({"role": "assistant", "content": temp})
-        print("\n==============\n")
         root.debug(result_list)
         for c in result_list:
             messages.append(generate_assistant(c))
@@ -283,18 +281,22 @@ def main():
     print("FeatherSlip CLI\n\n======================\n")
     root.info(_useless_but_nice_splash())
     root.info("FeatherSlip CLI - Log")
+    proc_thread = threading.Thread(target=process,daemon=True)
+    proc_thread.start()
+    utils.backend_ready.set()
     global messages, pending
     while True:
-        if not pending:
+        if utils.backend_ready.is_set():
+            utils.backend_ready.clear()
             dat = input(">")
-            messages.append({"role": "user", "content": dat})
             if dat == "":
                 root.debug(f"full messages: {str(messages)}")
                 root.info("已退出")
                 break
+            messages.append({"role": "user", "content": dat})
+            renderer.reset()
         try:
             utils.backend_run.set()
-            process()
             pending = utils.output_pipe.get()
         except openai.APIConnectionError:
             print("\n--------\n 网络异常 \n--------\n")
@@ -304,6 +306,7 @@ def main():
             print(f"\n--------\n {e} \n--------\n")
             root.debug(f"full messages: {str(messages)}")
 
+        result = False
         for collect in pending:
             if collect["name"] == "screen_uia_get_grid":
                 grid_process(collect)
@@ -328,6 +331,10 @@ def main():
             else:
                 pass
 
+        if result or not pending:
+            utils.backend_ready.set()
+
+        renderer.print()
         image_expire(messages)
 
 if __name__ == "__main__":
