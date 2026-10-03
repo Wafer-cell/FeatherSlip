@@ -167,7 +167,10 @@ def balance_process(collect):
         _data = ast.literal_eval(data.text)
         currency = _data["currency"]
         total = _data["total_balance"]
-        
+        result = f"用户API当前剩余余额: {total} {currency}"
+    else:
+        result = f"当前API端点: {con_core["url"]} 程序尚未适配余额查询"
+
 def image_expire(messages:list, expire_window:int = 10):
     for i in range(len(messages)):
         if messages[i]["role"] == "user":
