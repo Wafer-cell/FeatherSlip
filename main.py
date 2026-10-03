@@ -14,6 +14,10 @@ import json
 import utils
 import threading
 import console
+import win32api
+import subprocess
+import argparse
+import base64
 
 root = logging.getLogger()
 root.handlers.clear()
@@ -33,11 +37,47 @@ else:
 
 client = openai.OpenAI(api_key=con_core["key"], base_url=con_core["url"])
 
-system_prompt = "RP提示词(如空则请忽略):" + con_optional["rp_prompt"] + "| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | "
+system_prompt = "RP提示词(如空则请忽略):" + con_optional["rp_prompt"] + "| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | 能不用emoji尽量别用, 可能会导致Terminal渲染错误 |"
 
 messages = [{"role": "system", "content": system_prompt}]
 pos_data = ((0, 0), [])
 pending = []
+
+def backend_powershell_worker():
+    while True:
+        command = utils.command_pipe.get()
+        res = subprocess.run(["powershell","-Command",command])
+        utils.command_out_pipe.put((res.returncode,res.stdout,res.stderr))
+
+def creep_process(collect):
+    global messages
+    mode = ast.literal_eval(collect["params"])["mode"]
+    content = ""
+    if mode == "lock":
+        utils.command_pipe.put("Start-Sleep -Seconds 15; Start-Process rundll32.exe -ArgumentList 'user32.dll,LockWorkStation'")
+        res = utils.command_out_pipe.get()
+        res_code,res_out,res_err = res
+        content = f"命令执行输出: 返回码: {res_code} 命令输出: {res_out} 错误返回: {res_err} | windows将在15s后锁屏"
+    elif mode == "hide":
+        for _ in range(10):
+            pyautogui.hotkey("win","down")
+        content = "已尽量隐藏所有窗口(不接受win+down的窗口无效)"
+    elif mode == "scream":
+        win32api.Beep(2000,3000)
+        content = "已发出尖锐beep"
+    elif mode == "scream_extreme":
+        win32api.Beep(3000,6000)
+        content = "已发出非常吵闹的尖锐Beep"
+    else:
+        root.info("Agent想不开了")
+        root.critical("ta自杀了")
+        messages.append({"role":"tool","tool_call_id": collect["id"],"content":content})
+        root.info(f"*取件码*: {base64.b64encode(bytes(str(messages),encoding="utf-8")).decode("utf-8")}")
+        with open("./Naloxone.drug","w",encoding="utf-8") as f:
+            f.write(base64.b64encode(bytes(str(messages),encoding="utf-8")).decode("utf-8"))
+        raise InterruptedError("ta自杀了")
+    
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
 
 def grid_process(collect):
     global messages
@@ -276,6 +316,18 @@ r'''
     return _
 
 def main():
+    global messages, pending
+    praser = argparse.ArgumentParser(description="FeatherSlip CLI - Experimental Simple RP Agent")
+    praser.add_argument("--Naloxone",action="store",help="要给这只Agent注射的纳洛酮路径")
+    args = praser.parse_args()
+    if args.Naloxone:
+        messages = []
+        if os.path.exists(args.Naloxone):
+            with open(args.Naloxone,"r",encoding="utf=8") as f:
+                data = f.read()
+            for line in ast.literal_eval(base64.b64decode(data).decode("utf-8")):
+                messages.append(line)
+        messages.append({"role":"user","content":"[Emergency Restore]*你被“纳洛酮”参数救回来了*"})
     os.system("cls")
     print(_useless_but_nice_splash())
     print("FeatherSlip CLI\n\n======================\n")
@@ -283,8 +335,9 @@ def main():
     root.info("FeatherSlip CLI - Log")
     proc_thread = threading.Thread(target=process,daemon=True)
     proc_thread.start()
+    bpwp = threading.Thread(target=backend_powershell_worker,daemon=True)
+    bpwp.start()
     utils.backend_ready.set()
-    global messages, pending
     while True:
         if utils.backend_ready.is_set():
             utils.backend_ready.clear()
@@ -328,6 +381,8 @@ def main():
                 scroll_process(collect)
             elif collect["name"] == "get_balance":
                 balance_process(collect)
+            elif collect["name"] == "creep_away":
+                creep_process(collect)
             else:
                 pass
 

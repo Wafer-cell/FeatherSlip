@@ -173,5 +173,23 @@ TOOLS = [
                 "properties":{}
             }
         }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"creep_away",
+            "description":"(让用户)滚出去(字面上的)",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "mode":{
+                        "type":"string",
+                        "enum":["lock","hide","scream","scream_extreme","self_exit"],
+                        "description":"控制“怎么让用户滚出去” (lock是进入windows锁屏(在windows正式锁屏的同时你会收到tool反馈); hide是最小化所有窗口; scream是让电脑发出3s的频率为2000Hz的Beep; scream_extreme是让电脑发出6s的频率为3000Hz的Beep; self_exit是退出终端)) "
+                    }
+                },
+                "required":["mode"]
+            }
+        }
     }
 ]
