@@ -49,14 +49,7 @@ TOOLS = [
             "description":"捕获当前用户屏幕, 并覆盖若干坐标格与对应坐标网格编号",
             "parameters":{
                 "type":"object",
-                "properties":{
-                    "position":{
-                        "type":"string",
-                        "pattern": "^[A-Z][0-9]$",
-                        "description":"目标所在格子编号，格式为大写字母+数字，如 A3"
-                    }
-                },
-                "required":["position"]
+                "properties":{}
             }
         }
     },
@@ -64,13 +57,14 @@ TOOLS = [
         "type":"function",
         "function":{
             "name":"screen_uia_accurater_pick",
-            "description":"在粗选中选中的格子上进行二次标记, 使用圆点进行位置标注(左上角圆点为[0,0]坐标点)",
+            "description":"在粗选中选中的格子上进行二次标记, 使用行列排布的圆点进行位置标注",
             "parameters":{
                 "type":"object",
                 "properties":{
                     "position":{
-                        "type":"array",
-                        "description":"选中的坐标点"
+                        "type":"string",
+                        "pattern": "^[A-Z][0-9]$",
+                        "description":"包含目标物的圆点编号(格式为大写字母+数字)"
                     }
                 },
                 "required":["position"]
