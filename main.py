@@ -1,0 +1,313 @@
+import yaml
+import os
+import openai
+import tool_defs
+import UIC_click
+import ast
+import zipfile
+import pyautogui
+import logging
+import win32clipboard
+import docx
+import requests
+
+root = logging.getLogger()
+root.handlers.clear()
+fh = logging.FileHandler('./log.log', encoding='utf-8', mode="w")
+fh.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s', datefmt='%H:%M:%S'))
+root.setLevel(logging.DEBUG)
+root.addHandler(fh)
+
+if os.path.exists("./config.yaml"):
+    with open("./config.yaml", "r", encoding="utf-8") as f:
+        con = [x for x in yaml.safe_load_all(f)]
+        con_core = con[0]["core"]
+        con_optional = con[1]["optional"]
+else:
+    raise FileExistsError("配置文件丢失，请重新从模板构建")
+
+client = openai.OpenAI(api_key=con_core["key"], base_url=con_core["url"])
+
+system_prompt = "RP提示词(如空则请忽略):" + con_optional["rp_prompt"] + "| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | "
+
+messages = [{"role": "system", "content": system_prompt}]
+pos_data = ((0, 0), [])
+pending = []
+
+def grid_process(collect):
+    global messages
+    full = UIC_click.screenshot()
+    grid = UIC_click.draw_grid(full)
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "图像操作完成, 具体数据见下轮user input"})
+    messages.append(UIC_click.generate_image_message(grid))
+
+def zoom_process(collect):
+    global pos_data, messages
+    pos_map, cell = UIC_click.crop_cell(UIC_click.screenshot(), ast.literal_eval(collect["params"])["position"])
+    dotted, points = UIC_click.draw_dots(cell)
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "图像操作完成, 具体数据见下轮user input"})
+    messages.append(UIC_click.generate_image_message(dotted))
+    pos_data = pos_map, points
+
+def inspect_chunk(collect):
+    global messages
+    pos_map, cell = UIC_click.crop_cell(UIC_click.screenshot(), ast.literal_eval(collect["params"])["position"])
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "图像操作完成, 具体数据见下轮user input"})
+    messages.append(UIC_click.generate_image_message(cell))
+
+def click_process(collect):
+    global pos_data, messages
+    key = None
+    if pos_data != ((0, 0), []):
+        pos = ast.literal_eval(collect["params"])["position"]
+        key_attr = ast.literal_eval(collect["params"])["key_attr"]
+        times = 2 if key_attr == "left_double" else 1
+        key = "left" if key_attr == "left_double" or key_attr == "left_single" else "right"
+        key = "middle" if key_attr == "middle" else key
+        r = ord(pos[0]) - 97
+        c = int(pos[1:]) - 1
+        full_block, block_pos = pos_data
+        local_pos = block_pos[r][c]
+        fx, fy = full_block
+        lx, ly = local_pos
+        screen_x = fx + lx
+        screen_y = fy + ly
+        pos_data = ((0, 0), [])
+        pyautogui.click(screen_x, screen_y,clicks=times,button=key)
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f" {key if key is not None else "invaid"} 操作完成"})
+
+def hotkey_process(collect):
+    global messages
+    raw = ast.literal_eval(collect["params"])["keys"]
+    keys = raw.split("+")
+    pyautogui.hotkey(keys)
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"热键: {str(keys)} 已发送"})
+
+def keyboard_input_process(collect):
+    global messages
+    chars = ast.literal_eval(collect["params"])["characters"]
+    win32clipboard.OpenClipboard()
+    try:
+        win32clipboard.EmptyClipboard()
+        win32clipboard.SetClipboardText(chars,win32clipboard.CF_UNICODETEXT)
+    finally:
+        win32clipboard.CloseClipboard()
+    pyautogui.hotkey("ctrl","v")
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"文本: {chars} 已通过剪贴板输出至光标位置"})
+
+def read_file(collect):
+    global messages
+    path:str = ast.literal_eval(collect["params"])["file_path"]
+    content = ""
+    if os.path.exists(path):
+        if os.path.isdir(path):
+            content = f" {path} 为一个目录, 无法读取"
+        elif path.endswith(".zip"):
+            with zipfile.ZipFile(path,"r") as f:
+                items = f.namelist()
+            content = f"zip压缩包文件: {path} 内部包含: {str(items)}"
+        elif path.endswith(".docx"):
+            doc = docx.Document(path)
+            paras = []
+            for para in doc.paragraphs:
+                paras.append(para.text)
+            content = f"docx文档: {path} 包含文本内容: {str(paras)}"
+        else:
+            try:
+                with open(path,"r",encoding="utf-8") as f:
+                    data = f.read()
+                content = f"可读文件: {path} 内部含: {data}"
+            except Exception as e:
+                content = f"文件: {path} 读取异常: {e}"
+    else:
+        content = f"路径: {path} 不存在"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content":content})
+
+def write_file(collect):
+    global messages
+    path = ast.literal_eval(collect["params"])["file_path"]
+    content = ast.literal_eval(collect["params"])["content"]
+    mode = ast.literal_eval(collect["params"])["mode"]
+    result = ""
+    if os.path.exists(path):
+        if os.path.isdir(path):
+            result = f" {path} 为一个目录, 无法读取"
+        else:
+            mode_ = "a" if mode == "append" else "w"
+            with open(path,mode_,encoding="utf-8") as f:
+                f.write(content)
+            result = f"文件: {path} 写入完成"
+    else:
+        if mode == "write":
+            with open(path,"w",encoding="utf-8") as f:
+                f.write("")
+            with open(path,"w",encoding="utf-8") as f:
+                f.write(content)
+            result = f"文件: {path} 创建并写入完成"
+        else:
+            result = f"文件: {path} 不存在"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content":result})
+
+def scroll_process(collect):
+    global messages
+    ticks = int(ast.literal_eval(collect["params"])["tick"])
+    pyautogui.scroll(ticks)
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content":f"鼠标滚动: {ticks} 刻度已完成"})
+
+def balance_process(collect):
+    result = ""
+    if "deepseek.com" in con_core["url"]:
+        url = "https://api.deepseek.com/user/balance"
+        headers = {
+        'Accept': 'application/json',
+        'Authorization': f'Bearer {con_core["key"]}'
+        }
+        payload = {}
+        data = requests.request("GET",url,headers=headers,data=payload)
+        _data = ast.literal_eval(data.text)
+        currency = _data["currency"]
+        total = _data["total_balance"]
+        
+def image_expire(messages:list, expire_window:int = 10):
+    for i in range(len(messages)):
+        if messages[i]["role"] == "user":
+            if isinstance(messages[i]["content"],list):
+                if len(messages) - 1 - i > expire_window:
+                    messages[i]["content"] = "[ - 图片已过期 - ]"
+
+def send():
+    res = client.chat.completions.create(
+        messages=messages,# type: ignore
+        model="deepseek-flash",# type: ignore
+        stream=True,
+        temperature=0.7,
+        tools=tool_defs.TOOLS,# type: ignore
+    )
+
+    result = ["", "", None]
+    for chunk in res:
+        delta = chunk.choices[0].delta
+        result[0] = getattr(delta, "reasoning_content", None) or ""
+        result[1] = getattr(delta, "content", None) or ""
+        result[2] = getattr(delta, "tool_calls", None) or None
+        yield result
+
+def process():
+    global messages
+    thinking = False
+    collectors = {}
+    order = []
+    for result in send():
+        if not thinking and result[0] != "":
+            print("\n--------Thinking--------\n")
+            thinking = True
+        if thinking and result[0] != "":
+            print(result[0], end="")
+        if thinking and result[0] == "":
+            print("\n--------End-Thinking--------\n")
+            thinking = False
+        if result[1] != "":
+            print(result[1], end="")
+        if result[2]:
+            for tc in result[2]:
+                idx = tc.index if tc.index is not None else 0
+                if idx not in collectors:
+                    collectors[idx] = {"name": "", "id": "", "params": "", "index": idx, "assist": ""}
+                    order.append(idx)
+                c = collectors[idx]
+                if tc.function and tc.function.name:
+                    c["name"] = tc.function.name
+                if tc.id:
+                    c["id"] = tc.id
+                if tc.function and tc.function.arguments:
+                    c["params"] += tc.function.arguments
+    result_list = [collectors[i] for i in order]
+    if result_list:
+        result_list[0]["assist"] = ""
+    print("\n==============\n")
+    root.debug(result_list)
+    for c in result_list:
+        messages.append(generate_assistant(c))
+    return result_list
+
+def generate_assistant(collect):
+    assistant_msg = {
+        "role": "assistant",
+        "content": collect["assist"] or None,
+    }
+    if collect["name"]:
+        assistant_msg["tool_calls"] = [{
+            "id": collect["id"],
+            "type": "function",
+            "function": {
+                "name": collect["name"],
+                "arguments": collect["params"]
+            }
+        }]
+    return assistant_msg
+
+def _useless_but_nice_splash():
+    _ = \
+r'''
+ ________  ________                      ________      ___           ___     
+|\  _____\|\   ____\                    |\   ____\    |\  \         |\  \    
+\ \  \__/ \ \  \___|_     ____________  \ \  \___|    \ \  \        \ \  \   
+ \ \   __\ \ \_____  \   |\____________\ \ \  \        \ \  \        \ \  \  
+  \ \  \_|  \|____|\  \  \|____________|  \ \  \____    \ \  \____    \ \  \ 
+   \ \__\     ____\_\  \                   \ \_______\   \ \_______\   \ \__\
+    \|__|    |\_________\                   \|_______|    \|_______|    \|__|
+             \|_________|                                                                                                                                                                                                
+'''
+    return _
+
+def main():
+    os.system("cls")
+    print(_useless_but_nice_splash())
+    print("FeatherSlip CLI\n\n======================\n")
+    root.info(_useless_but_nice_splash())
+    root.info("FeatherSlip CLI - Log")
+    global messages, pending
+    while True:
+        if not pending:
+            dat = input(">")
+            messages.append({"role": "user", "content": dat})
+            if dat == "":
+                break
+        try:
+            pending = process()
+        except openai.APIConnectionError:
+            print("\n--------\n 网络异常 \n--------\n")
+            root.debug(f"full messages: {str(messages)}")
+            continue
+        except Exception as e:
+            print(f"\n--------\n {e} \n--------\n")
+            root.debug(f"full messages: {str(messages)}")
+
+        for collect in pending:
+            if collect["name"] == "screen_uia_get_grid":
+                grid_process(collect)
+            elif collect["name"] == "screen_uia_in_chunk_pick":
+                zoom_process(collect)
+            elif collect["name"] == "screen_uia_click":
+                click_process(collect)
+            elif collect["name"] == "inspect_chunk":
+                inspect_chunk(collect)
+            elif collect["name"] == "press_hot_keys":
+                hotkey_process(collect)
+            elif collect["name"] == "keyboard_typing":
+                keyboard_input_process(collect)
+            elif collect["name"] == "write_file":
+                write_file(collect)
+            elif collect["name"] == "read_file":
+                read_file(collect)
+            elif collect["name"] == "scroll":
+                scroll_process(collect)
+            elif collect["name"] == "get_balance":
+                balance_process(collect)
+            else:
+                pass
+
+        image_expire(messages)
+
+if __name__ == "__main__":
+    main()
