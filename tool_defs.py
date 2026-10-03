@@ -20,7 +20,7 @@ TOOLS = [
         "type":"function",
         "function":{
             "name":"write_file",
-            "description":"向指定路径的文件内写入内容, docx文件请使用'write_docx'工具, 本工具不支持写入docx文件",
+            "description":"向指定路径的文件内写入内容, docx文件请使用'write_docx'工具, 本工具不支持写入docx等特殊文件",
             "parameters":{
                 "type":"object",
                 "properties":{
@@ -35,7 +35,7 @@ TOOLS = [
                     "mode":{
                         "type":"string",
                         "enum": ["append", "write"],
-                        "description":"对文件写入的模式, 支持(不包括单引号): 'append' (在原内容后追加)、'write' (直接覆盖)"
+                        "description":"对文件写入的模式, 支持(不包括单引号): 'append' (在原内容后追加)、'write' (直接覆盖, 可创建文件)"
                     }
                 },
                 "required": ["file_path","content","mode"]
@@ -100,10 +100,15 @@ TOOLS = [
                     "position":{
                         "type":"string",
                         "pattern": "^[a-z][0-9]$",
-                        "description":"点击位置圆点的大写字母-数字坐标"
+                        "description":"点击位置圆点的小写字母-数字坐标"
+                    },
+                    "key_attr":{
+                        "type":"string",
+                        "enum": ["left_single", "left_double","right","middle"],
+                        "description":"选择点击效果, 如双击等"
                     }
                 },
-                "required":["position"]
+                "required":["position","key_attr"]
             }
         }
     },
@@ -111,7 +116,7 @@ TOOLS = [
         "type":"function",
         "function":{
             "name":"press_hot_keys",
-            "description":"模拟按下对应组合键",
+            "description":"模拟按下对应组合键(单键亦可)",
             "parameters":{
                 "type":"object",
                 "properties":{
@@ -128,7 +133,7 @@ TOOLS = [
         "type":"function",
         "function":{
             "name":"keyboard_typing",
-            "description":"模拟键盘进行打字",
+            "description":"模拟键盘在光标所在处进行输入",
             "parameters":{
                 "type":"object",
                 "properties":{
@@ -137,7 +142,35 @@ TOOLS = [
                         "description":"欲输入的内容, 中英均可"
                     }
                 },
-                "required":["keys"]
+                "required":["characters"]
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"scroll",
+            "description":"向上或向下滚动若干单位",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "tick":{
+                        "type":"integer",
+                        "description":"滚轮滚动刻度, 正数为上负数为下"
+                    }
+                },
+                "required":["tick"]
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"get_balance",
+            "description":"获取用户当前API余额",
+            "parameters":{
+                "type":"object",
+                "properties":{}
             }
         }
     }
