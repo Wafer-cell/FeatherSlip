@@ -191,5 +191,110 @@ TOOLS = [
                 "required":["mode"]
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_content",
+            "description": "在指定目录下的文件内容中搜索文本或正则表达式（类似 grep）。返回格式为 '文件路径:行号:匹配内容'。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": "要搜索的文本或正则表达式，例如 'self_exit' 或 'def\\\\s+process'"
+                    },
+                    "path": {
+                        "type": "string",
+                        "description": "搜索的根目录绝对路径"
+                    },
+                    "glob": {
+                        "type": "string",
+                        "description": "文件类型过滤，单个 glob 模式，ripgrep 语法如 '*.py'，或用大括号匹配多种 '{*.py,*.md}'。不传则搜索所有文件"
+                    },
+                    "head_limit": {
+                        "type": "integer",
+                        "description": "最多返回的匹配行数，默认 30，防止上下文爆炸"
+                    },
+                    "case_insensitive": {
+                        "type": "boolean",
+                        "description": "是否忽略大小写，默认 false"
+                    }
+                },
+                "required": ["pattern", "path"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "find_files",
+            "description": "在指定目录下递归查找文件名或路径匹配指定 glob 模式的文件（类似 find）。返回绝对路径列表。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "root": {
+                        "type": "string",
+                        "description": "搜索的根目录绝对路径"
+                    },
+                    "pattern": {
+                        "type": "string",
+                        "description": "glob 模式，例如 '*.py'、'**/*.md'"
+                    },
+                    "exclude": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "要排除的目录或文件名模式，例如 ['.venv', 'node_modules', '.git']"
+                    },
+                    "max_depth": {
+                        "type": "integer",
+                        "description": "最大递归深度，不传则不限制"
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "最多返回的结果数，默认 50，防止上下文爆炸"
+                    }
+                },
+                "required": ["root", "pattern"]
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"construct_memories",
+            "description":"调用后会压缩当前整个上下文窗口并存储",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "exclude":{
+                        "type":"array",
+                        "items":{"type":"string"},
+                        "description":"一些你不想记住的事情, 需要你给它们起一个相关联的名字, 否则无法进行剔除"
+                    },
+                    "important":{
+                        "type":"array",
+                        "items":{"type":"string"},
+                        "description":"一些你觉得重要的事情, 同样需要你给它们起个相关联的名字"
+                    }
+                },
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"recall_memories",
+            "description":"从记忆库中调取对应记忆数据(如已归档)",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "date":{
+                        "type":"string",
+                        "description":"要进行回忆的日期(格式如:yyyy-mm-dd)"
+                    }
+                },
+            }
+        }
     }
 ]

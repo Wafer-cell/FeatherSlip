@@ -18,6 +18,10 @@ import win32api
 import subprocess
 import argparse
 import base64
+from pyripgrep import Grep
+from rglob import find_all
+import memory
+import datetime
 
 root = logging.getLogger()
 root.handlers.clear()
@@ -37,11 +41,19 @@ else:
 
 client = openai.OpenAI(api_key=con_core["key"], base_url=con_core["url"])
 
+memorizer = memory.MemoryManager(client,con_core)
+
 system_prompt = "RP提示词(如空则请忽略):" + con_optional["rp_prompt"] + "| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | 能不用emoji尽量别用, 可能会导致Terminal渲染错误 |"
 
 messages = [{"role": "system", "content": system_prompt}]
 pos_data = ((0, 0), [])
 pending = []
+
+def user_decorator(msg:dict):
+    time_data = datetime.datetime.now().strftime("%Y-%m-%d - %H:%M:%S")
+    full_data = f" | 当前时间: {time_data} 供你参考(这不是时间戳, 你无需输出) | "
+    msg["content"] += full_data
+    return msg
 
 def backend_powershell_worker():
     while True:
@@ -78,6 +90,100 @@ def creep_process(collect):
         raise InterruptedError("ta自杀了")
     
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
+
+def memory_handler(collect):
+    global messages
+    params = ast.literal_eval(collect["params"])
+    important = params["important"] if "important" in params else []
+    exclude = params["exclude"] if "exclude" in params else []
+    result = memorizer.generate(messages,important,exclude)
+    if result:
+        content = "记忆归档构建完成"
+    else:
+        content = "记忆归档构建可能失败"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
+
+def recall_process(collect):
+    global messages
+    date = ast.literal_eval(collect["params"])["date"]
+    mem = memorizer.recall(date)
+    if mem[0] is not None:
+        content = f"查找到 {date} 的归档记忆: {str(mem)}"
+    else:
+        content = "未查找到当日已归档的记忆"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
+
+def search_content(collect):
+    global messages
+    params = ast.literal_eval(collect["params"])
+    pattern = params["pattern"]
+    path = params["path"]
+    glob = params.get("glob") or None
+    head_limit = params.get("head_limit", 30)
+    case_insensitive = params.get("case_insensitive") or None
+
+    if not os.path.exists(path):
+        result = f"路径不存在: {path}"
+    else:
+        try:
+            results = Grep().search(
+                pattern,
+                path=path,
+                glob=glob,
+                output_mode="content",
+                n=True,
+                i=case_insensitive,
+                head_limit=head_limit,
+            )
+            if not results:
+                result = f"未找到匹配: pattern='{pattern}' path='{path}'"
+            else:
+                result = "\n".join(str(r) for r in results)
+                if len(result) > 8000:
+                    result = result[:8000] + "\n... [结果已截断]"
+        except Exception as e:
+            result = f"搜索异常: {e}"
+
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": result})
+
+
+def find_files(collect):
+    global messages
+    params = ast.literal_eval(collect["params"])
+    root = params["root"]
+    pattern = params["pattern"]
+    exclude = tuple(params.get("exclude") or ())
+    max_depth = params.get("max_depth")
+    max_results = params.get("max_results", 50)
+    case_insensitive = params.get("case_insensitive")
+
+    if not os.path.exists(root):
+        result = f"路径不存在: {root}"
+    else:
+        try:
+            kwargs = {
+                "patterns": pattern,
+                "exclude": exclude,
+                "sort": True,
+                "on_error": "ignore",
+                "hidden": False,
+            }
+            if max_depth is not None:
+                kwargs["max_depth"] = max_depth
+            if case_insensitive is not None:
+                kwargs["case_sensitive"] = not case_insensitive
+
+            paths = [str(p) for p in find_all(root, **kwargs)][:max_results]
+            if not paths:
+                result = f"未找到匹配文件: pattern='{pattern}' root='{root}'"
+            else:
+                result = "\n".join(paths)
+                if len(paths) >= max_results:
+                    result += f"\n... [已达上限 {max_results} 条]"
+        except Exception as e:
+            result = f"查找异常: {e}"
+
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": result})
 
 def grid_process(collect):
     global messages
@@ -227,7 +333,7 @@ def image_expire(messages:list, expire_window:int = 10):
 def send():
     res = client.chat.completions.create(
         messages=messages,# type: ignore
-        model="deepseek-flash",# type: ignore
+        model=con_core["model"],
         stream=True,
         temperature=0.7,
         tools=tool_defs.TOOLS,# type: ignore
@@ -323,7 +429,7 @@ def main():
     if args.Naloxone:
         messages = []
         if os.path.exists(args.Naloxone):
-            with open(args.Naloxone,"r",encoding="utf=8") as f:
+            with open(args.Naloxone,"r",encoding="utf-8") as f:
                 data = f.read()
             for line in ast.literal_eval(base64.b64decode(data).decode("utf-8")):
                 messages.append(line)
@@ -346,7 +452,7 @@ def main():
                 root.debug(f"full messages: {str(messages)}")
                 root.info("已退出")
                 break
-            messages.append({"role": "user", "content": dat})
+            messages.append(user_decorator({"role": "user", "content": dat}))
             renderer.reset()
         try:
             utils.backend_run.set()
@@ -383,6 +489,14 @@ def main():
                 balance_process(collect)
             elif collect["name"] == "creep_away":
                 creep_process(collect)
+            elif collect["name"] == "search_content":
+                search_content(collect)
+            elif collect["name"] == "find_files":
+                find_files(collect)
+            elif collect["name"] == "construct_memories":
+                memory_handler(collect)
+            elif collect["name"] == "recall_memories":
+                recall_process(collect)
             else:
                 pass
 
