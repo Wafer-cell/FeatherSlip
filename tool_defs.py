@@ -184,8 +184,8 @@ TOOLS = [
                 "properties":{
                     "mode":{
                         "type":"string",
-                        "enum":["lock","hide","scream","scream_extreme","self_exit"],
-                        "description":"控制“怎么让用户滚出去” (lock是进入windows锁屏(在windows正式锁屏的同时你会收到tool反馈); hide是最小化所有窗口; scream是让电脑发出3s的频率为2000Hz的Beep; scream_extreme是让电脑发出6s的频率为3000Hz的Beep; self_exit是退出终端)) "
+                        "enum":["lock","hide","scream","scream_extreme"],
+                        "description":"控制“怎么让用户滚出去” (lock是进入windows锁屏(在windows正式锁屏的同时你会收到tool反馈); hide是最小化所有窗口; scream是让电脑发出3s的频率为2000Hz的Beep; scream_extreme是让电脑发出6s的频率为3000Hz的Beep)) "
                     }
                 },
                 "required":["mode"]
@@ -294,6 +294,54 @@ TOOLS = [
                         "description":"要进行回忆的日期(格式如:yyyy-mm-dd)"
                     }
                 },
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"get_context_cost",
+            "description":"获取当前上下文窗口总token计数与当前模型上下文窗口占用百分比",
+            "parameters":{
+                "type":"object",
+                "properties":{}
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"exit",
+            "description":"通过raise定制异常的方式退出终端(会dump当前的上下文列表)",
+            "parameters":{
+                "type":"object",
+                "properties":{}
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"recognize",
+            "description":"另一种比较特殊的记忆, 会在启动时直接注入prompt. 适合保存一些值得持续记忆的内容(仅会注入一次, 要更新需要重启)",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "key":{
+                        "type":"string",
+                        "description":"要记住的项目名"
+                    },
+                    "value":{
+                        "type":"string",
+                        "description":"要记住项目的具体内容"
+                    },
+                    "mode":{
+                        "type":"string",
+                        "description":"操作模式(write一个已存在的数据条目会覆盖其内容)",
+                        "enum":["write","delete"]
+                    }
+                },
+                "required":["key","value","mode"]
             }
         }
     }
