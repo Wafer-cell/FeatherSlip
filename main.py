@@ -26,6 +26,8 @@ import tiktoken
 import ast
 import msvcrt
 import time
+import winotify
+import typing
 
 root = logging.getLogger()
 root.handlers.clear()
@@ -66,6 +68,18 @@ engram = str(file)
 messages = [{"role": "system", "content": system_prompt + f"特别的记忆: {engram}"}]
 pos_data = ((0, 0), [])
 pending = []
+
+def toaster(template:typing.Literal["","finish","startup"] = "",msg:str = "", title:str = ""):
+    if template != "":
+        if template == "finish":
+            toast = winotify.Notification("FeatherSlip","所有执行完毕","等待输入")
+            toast.set_audio(winotify.audio.LoopingAlarm2,False)
+        else:
+            toast = winotify.Notification("FeatherSlip","欢迎回来","程序已就绪")
+            toast.set_audio(winotify.audio.LoopingAlarm10,False)
+    else:
+        toast = winotify.Notification("FeatherSlip",title,msg)
+    toast.show()
 
 def user_decorator(msg:dict):
     time_data = datetime.datetime.now().strftime("%Y-%m-%d - %H:%M:%S")
@@ -195,6 +209,10 @@ def search_content(collect,messages:list):
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": result})
     return messages
 
+def handle_index(collect,messages:list):
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": memorizer.export_index()})
+    return messages
+
 def find_files(collect,messages:list):
     params = json.loads(collect["params"])
     root = params["root"]
@@ -234,8 +252,12 @@ def find_files(collect,messages:list):
     return messages
 
 def grid_process(collect,messages:list):
-    full = UIC_click.screenshot()
-    grid = UIC_click.draw_grid(full)
+    mode = json.loads(collect["params"])["screenshot"]
+    if mode:
+        grid = UIC_click.screenshot()
+    else:
+        full = UIC_click.screenshot()
+        grid = UIC_click.draw_grid(full)
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "图像操作完成, 具体数据见下轮user input"})
     messages.append(UIC_click.generate_image_message(grid))
     return messages
@@ -510,6 +532,8 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         messages = handle_important(collect,messages)
     elif collect["name"] == "exit":
         handle_exit(collect,messages)
+    elif collect["name"] == "get_memory_index":
+        messages = handle_index(collect,messages)
     else:
         pass
     if utils.pause.is_set():
@@ -566,45 +590,53 @@ def main():
     bpp = threading.Thread(target=backend_pause,daemon=True)
     bpp.start()
     utils.backend_ready.set()
-    while True:
-        if utils.backend_ready.is_set():
-            utils.backend_ready.clear()
-            dat = input(">")
-            if dat == "":
-                root.debug(f"full messages: {str(messages)}")
-                root.info("已退出")
-                break
-            messages.append(user_decorator({"role": "user", "content": dat}))
-            renderer.reset()
-        try:
-            utils.backend_run.set()
-            pending = utils.output_pipe.get()
-        except openai.APIConnectionError:
-            print("\n--------\n 网络异常 \n--------\n")
-            root.debug(f"full messages: {str(messages)}")
-            continue
-        except Exception as e:
-            print(f"\n--------\n {e} \n--------\n")
-            root.debug(f"full messages: {str(messages)}")
-
-        result = False
-        for collect in pending:
-            if utils.pause.is_set():
-                messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"工具执行异常: 用户终止后端运行"})
-                messages.append({"role":"user","content":"[Notification]: 用户已请求停止tool calling循环, 请立即终止当前工作"})
-                utils.pause.clear()
-                break
+    toaster("startup")
+    try:
+        while True:
+            if utils.backend_ready.is_set():
+                utils.backend_ready.clear()
+                dat = input(">")
+                if dat == "":
+                    root.debug(f"full messages: {str(messages)}")
+                    root.info("已退出")
+                    break
+                messages.append(user_decorator({"role": "user", "content": dat}))
+                renderer.reset()
             try:
-                messages,pos_data = dispatcher(collect,messages,pos_data)
+                utils.backend_run.set()
+                pending = utils.output_pipe.get()
+            except openai.APIConnectionError:
+                print("\n--------\n 网络异常 \n--------\n")
+                root.debug(f"full messages: {str(messages)}")
+                continue
             except Exception as e:
-                root.exception(f"调度 {collect['name']} 失败: {e}")
-                messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"工具执行异常: {e}"})
+                print(f"\n--------\n {e} \n--------\n")
+                root.debug(f"full messages: {str(messages)}")
 
-        if result or not pending:
-            utils.backend_ready.set()
+            result = False
+            for collect in pending:
+                if utils.pause.is_set():
+                    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"工具执行异常: 用户终止后端运行"})
+                    messages.append({"role":"user","content":"[Notification]: 用户已请求停止tool calling循环, 请立即终止当前工作"})
+                    utils.pause.clear()
+                    break
+                try:
+                    messages,pos_data = dispatcher(collect,messages,pos_data)
+                except InterruptedError:
+                    raise
+                except Exception as e:
+                    root.exception(f"调度 {collect['name']} 失败: {e}")
+                    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"工具执行异常: {e}"})
 
-        renderer.print()
-        image_expire(messages)
+            if result or not pending:
+                utils.backend_ready.set()
+                toaster("finish")
 
+            renderer.print()
+            image_expire(messages)
+    except InterruptedError:
+        root.info("Agent主动退出")
+    finally:
+        root.info("FeatherSlip已退出")
 if __name__ == "__main__":
     main()

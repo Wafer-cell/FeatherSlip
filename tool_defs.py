@@ -49,7 +49,13 @@ TOOLS = [
             "description":"捕获用户屏幕，划分网格并标记 自动化点击的第一步",
             "parameters":{
                 "type":"object",
-                "properties":{}
+                "properties":{
+                    "screenshot":{
+                        "type":"boolean",
+                        "description":"若为true则会仅捕获屏幕, 不进行网格划分"
+                    }
+                },
+                "required":["screenshot"]
             }
         }
     },
@@ -344,5 +350,16 @@ TOOLS = [
                 "required":["key","value","mode"]
             }
         }
-    }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"get_memory_index",
+            "description":"获取当前已归档记忆的索引",
+            "parameters":{
+                "type":"object",
+                "properties":{}
+            }
+        }
+    },
 ]

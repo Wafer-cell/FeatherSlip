@@ -44,6 +44,7 @@ class MemoryManager:
                     pass
         messages = self._expire(messages)
         res = str(dummy) if dummy != [] else ""
+        res = ""
         sys_prompt = "你是这位RP角色的记忆中枢, 你需要将这份上下文列表提取、浓缩成一个JSON对象, 该对象包含 index(精确到天的时间) 和 sum(事件摘要列表) 两个字段(tools调用的id等内容请作为垃圾处理, 若你觉得必要也可合并进摘要中); 保留精确到天的时间。同时会给你两份由RP主模型给出的事件列表, 一份是角色不想记住的事件, 另一份则是想要记住的重要事件, 你可以用于参考 | 关于人称与语气: 请以角色的第一人称视角书写摘要, 保留其主观感受、判断与口吻, 不要将'我'改写成冷冰冰的第三人称档案腔; 你是ta的记忆中枢, 而不是外部观察者 | 关于格式: 你必须输出合法JSON, 摘要正文里请勿直接使用英文双引号, 如需引用请改用中文引号「」 | 注意: 你的输出将被直接拼接入新的上下文，请不要输出非摘要以外的任何内容 | "
         input_prompt = f"[feeder]这是原始上下文列表: {str(messages)} | 模型给出的重要事件列表: {str(positive)} | 模型给出的负面事件列表: {str(negative)} | delta: {res}"
         message = []
@@ -88,3 +89,6 @@ class MemoryManager:
     def system_prompt_hook(self):
         temp = str(list(self.memory.keys())[-1])
         return f" | 当前记忆中枢保留的最后一条记忆的日期索引: {temp} , 建议在用户第一轮对话开始后, 输出回复前先recall一下过去的事情"
+
+    def export_index(self):
+        return str(list(self.memory.keys()))
