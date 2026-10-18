@@ -20,7 +20,7 @@ TOOLS = [
         "type":"function",
         "function":{
             "name":"write_file",
-            "description":"向指定路径的文件内写入内容, docx文件请使用'write_docx'工具, 本工具不支持写入docx等特殊文件",
+            "description":"向指定路径的文件内写入纯文本内容, 不支持docx/xlsx等特殊格式文件",
             "parameters":{
                 "type":"object",
                 "properties":{
@@ -259,6 +259,10 @@ TOOLS = [
                     "max_results": {
                         "type": "integer",
                         "description": "最多返回的结果数，默认 50，防止上下文爆炸"
+                    },
+                    "case_insensitive": {
+                        "type": "boolean",
+                        "description": "是否忽略大小写，默认 false。注意本参数会被取反后传给底层的 case_sensitive"
                     }
                 },
                 "required": ["root", "pattern"]
@@ -362,4 +366,74 @@ TOOLS = [
             }
         }
     },
+    {
+        "type":"function",
+        "function":{
+            "name":"web_search",
+            "description":"联网搜索",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "query":{
+                        "type":"string",
+                        "description":"搜索词, 支持 site:、-site:、引号等搜索语法。必须为 1～128 个 Unicode 字符，且不能全为空白. 详细语法在web_search_help中"
+                    },
+                    "count":{
+                        "type":"number",
+                        "description":"需要的条目数(最大50条)"
+                    },
+                    "origin":{
+                        "type":"string",
+                        "description":"触发搜索的用户问题原文, 建议传入, 以提高搜索意图准确度"
+                    }
+                },
+                "required":["query","count"]
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"web_search_help",
+            "description":"获取联网搜索的语法帮助",
+            "parameters":{
+                "type":"object",
+                "properties":{}
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"web_fetch",
+            "description":"抓取指定网页的内容 (返回Markdown)",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "url":{
+                        "type":"string",
+                        "description":"要抓取的URL, 不能处理携带用户名和密码的URL"
+                    }
+                },
+                "required":["url"]
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"ptc",
+            "description":"设计并执行PTC",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "code":{
+                        "type":"string",
+                        "description":"要写入的python程序(目前没啥用的PTC引擎只能执行python程序), 要求输出走print或stdout, 输入硬编码(本质开subprocess执行python脚本并将输出原样输出)"
+                    }
+                },
+                "required":["code"]
+            }
+        }
+    }   
 ]

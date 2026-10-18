@@ -18,6 +18,7 @@ import win32api
 import subprocess
 import argparse
 import base64
+import urllib.parse
 from pyripgrep import Grep
 from rglob import find_all
 import memory
@@ -38,6 +39,7 @@ root.addHandler(fh)
 renderer = console.Renderer()
 root.info("正在加载分词器")
 tokenizer = tiktoken.get_encoding("o200k_base")
+root.debug(f"当前总tool数: {len(tool_defs.TOOLS)}")
 
 root.info("分词器已加载")
 if os.path.exists("./config.yaml"):
@@ -45,6 +47,9 @@ if os.path.exists("./config.yaml"):
         con = [x for x in yaml.safe_load_all(f)]
         con_core = con[0]["core"]
         con_optional = con[1]["optional"]
+        global_header = {'Accept': 'application/json','Authorization': f'Bearer {con_core["key"]}'}
+        json_header = dict(global_header)
+        json_header['Content-Type'] = 'application/json'
 else:
     raise FileExistsError("配置文件丢失，请重新从模板构建")
 
@@ -72,7 +77,7 @@ pending = []
 def toaster(template:typing.Literal["","finish","startup"] = "",msg:str = "", title:str = ""):
     if template != "":
         if template == "finish":
-            toast = winotify.Notification("FeatherSlip","所有执行完毕","等待输入")
+            toast = winotify.Notification("FeatherSlip","所有操作执行完毕","等待输入")
             toast.set_audio(winotify.audio.LoopingAlarm2,False)
         else:
             toast = winotify.Notification("FeatherSlip","欢迎回来","程序已就绪")
@@ -133,6 +138,15 @@ def handle_exit(collect, messages: list):
         f.write(base64.b64encode(dump_str.encode("utf-8")).decode("utf-8"))
     raise InterruptedError("Agent愧对于江东父老")
 
+def ptc_handle(collect,messages:list):
+    param = json.loads(collect["params"])
+    code = param["code"]
+    with open("./ptc.py","w",encoding="utf-8") as f:
+        f.write(code)
+    res = subprocess.run(["powershell.exe","-Command",r"(Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned) ; (& z:\personal\main\FeatherSlip\FSEnv\Scripts\Activate.ps1) ; (& python ptc.py)"],capture_output=True,shell=True)
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"returncode: {res.returncode} | stdout: {res.stdout}"})
+    return messages    
+
 def handle_important(collect,messages:list):
     param = json.loads(collect["params"])
     value = param["value"]
@@ -145,7 +159,7 @@ def handle_important(collect,messages:list):
         file[key] = value
         content = f"键: {key} 已创建"
     else:
-        if file.pop(key,default="nope") != "nope":
+        if file.pop(key,"nope") != "nope":
             content = f"键: {key} 已删除"
         else:
             content = f"键: {key} 删除失败, 字典内疑似该键已被删除"
@@ -211,6 +225,87 @@ def search_content(collect,messages:list):
 
 def handle_index(collect,messages:list):
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": memorizer.export_index()})
+    return messages
+
+def _tool_endpoint(name:str) -> str:
+    return con_core["url"].rstrip("/") + "/v1/tools/" + name
+
+def _post_tool(name:str, payload:dict):
+    target = _tool_endpoint(name)
+    try:
+        res = requests.post(target, data=json.dumps(payload), headers=json_header, timeout=30)
+    except Exception as e:
+        return None, f"请求 {target} 失败: {e}"
+    if res.status_code != 200:
+        return None, f"{target} 返回 {res.status_code}, 响应: {res.text[:300]}"
+    try:
+        return res.json(), ""
+    except Exception:
+        return None, f"{target} 返回非JSON内容: {res.text[:300]}"
+
+def search_process(collect,messages:list):
+    def structrue(score,summary,url,site,date,title,authority):
+        return f"[综合分数(0-3, 越高越相关): {score} |可信度(-1 - 4, -1为未知可信度, 数字越大越权威): {authority} |标题: {title} | url: {url} | 网页: {site} | 日期: {date} | 摘要: {summary} ]"
+    
+    params = json.loads(collect["params"])
+    dic = {
+        "query": params.get("query"),
+        "count": params.get("count"),
+        "ori_question": params.get("origin"),
+    }
+    data, err = _post_tool("search", dic)
+    if data is None:
+        messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"[web_module] 搜索失败: {err}"})
+        return messages
+    items = data if isinstance(data, list) else data.get("data", data.get("results", []))
+    result = []
+    for site in items:
+        result.append(structrue(
+            site.get("rerank_score") if site.get("rerank_score") is not None else "",
+            site.get("summary") if site.get("summary") is not None else "",
+            site.get("url") if site.get("url") is not None else "",
+            site.get("site_name") if site.get("site_name") is not None else "",
+            site.get("date") if site.get("date") is not None else "",
+            site.get("title") if site.get("title") is not None else "",
+            site.get("authority") if site.get("authority") is not None else "",
+        ))
+    text = "\n".join(result)
+    if len(text) > 12000:
+        text = text[:12000] + "\n... [web结果已截断]"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"[web_module] 搜索 {dic['query']} 共 {len(result)} 条:\n{text}"})
+    return messages
+
+def fetch_process(collect,messages:list):
+    params = json.loads(collect["params"])
+    target = params["url"]
+    data, err = _post_tool("fetch", {"url": target})
+    if data is None:
+        messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"[web_module] 抓取失败: {err}"})
+        return messages
+    if not isinstance(data, dict):
+        messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"[web_module] 抓取 {target} 返回了意外结构: {str(data)[:300]}"})
+        return messages
+    content = data.get("content") or ""
+    title = data.get("title") or ""
+    if len(content) > 15000:
+        content = content[:15000] + "\n... [正文已截断]"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"[web_module] | url: {target} | 页面标题: {title} | 页面正文(Markdown): {content}"})
+    return messages
+
+def web_help_process(collect,messages:list):
+    internal_doc = \
+    """
+    操作符 | 示例 | 说明
+    site: | DeepSeek site:github.com | 将结果限制在指定站点，指定多个时用空格分隔并通过 OR 连接，例如 DeepSeek site:github.com OR site:huggingface.co。
+    -site: | DeepSeek -site:example.com | 排除指定站点，指定多个时用空格分隔。
+    - | DeepSeek -广告 | 排除包含指定关键词的网页，指定多个时用空格分隔。
+    -"..." | DeepSeek -"release notes" | 排除包含指定短语的网页，短语内可以包含空格，指定多个时用空格分隔。
+    "..." | DeepSeek "精确短语" | 精确匹配指定短语，指定多个时用空格分隔。
+    lang: | DeepSeek lang:zh,en	| 将结果限制在指定语言，多种语言用逗号分隔，例如 lang:zh,en。
+    after: | DeepSeek after:2025 或 DeepSeek after:2025-01-01 | 将结果限制在指定日期之后发布的网页。
+    before: | DeepSeek before:2026 或 DeepSeek before:2026-06-01 | 将结果限制在指定日期之前发布的网页。
+    """
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"web_module帮助文档: {internal_doc}"})
     return messages
 
 def find_files(collect,messages:list):
@@ -379,12 +474,8 @@ def balance_process(collect,messages:list):
     result = ""
     if "deepseek.com" in con_core["url"]:
         url = "https://api.deepseek.com/user/balance"
-        headers = {
-        'Accept': 'application/json',
-        'Authorization': f'Bearer {con_core["key"]}'
-        }
         payload = {}
-        data = requests.request("GET",url,headers=headers,data=payload)
+        data = requests.request("GET",url,headers=global_header,data=payload)
         _data = json.loads(data.text)["balance_infos"][0]
         currency = _data["currency"]
         total = _data["total_balance"]
@@ -394,29 +485,77 @@ def balance_process(collect,messages:list):
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content":result})
     return messages
 
+_context_window_cache = None
+
+def _models_endpoint() -> str:
+    parts = urllib.parse.urlsplit(con_core["url"])
+    path = parts.path.rstrip("/")
+    return f"{parts.scheme}://{parts.netloc}{path}/models"
+
 def _get_context_window():
+    global _context_window_cache
+    if isinstance(_context_window_cache, int):
+        return _context_window_cache, ""
+    target = _models_endpoint()
+    try:
+        res = requests.get(target, headers=global_header, timeout=10)
+    except Exception as e:
+        return None, f"{target} 请求失败: {e}"
+    if res.status_code != 200:
+        return None, f"{target} 返回 {res.status_code}"
+    try:
+        data = res.json()
+    except Exception:
+        return None, f"{target} 返回非JSON: {res.text[:200]}"
     model = con_core["model"]
-    if model == "deepseek-flash":
-        return 1000000
-    else:
-        return 32768
-    
-def token_count_process(collect,messages:list):
+    for m in data.get("data", []):
+        if m.get("id") != model:
+            continue
+        cw = m.get("context_window")
+        if isinstance(cw, int):
+            _context_window_cache = cw
+            return cw, ""
+        return None, f"模型 {model} 条目里没有 context_window 字段, 实有字段: {list(m.keys())}"
+    return None, f"{target} 未列出模型 {model}"
+
+def _count_tokens(messages:list) -> int:
     count = 0
     for dictionary in messages:
-        if isinstance(dictionary["content"],str):
-            count += len(tokenizer.encode(dictionary["content"]))
-        else:
-            pass
-    messages.append({"role": "tool", "tool_call_id": collect["id"], "content":f"当前上下文窗口共计: {count} tokens(除去图片), 当前上下文窗口占用: {count/_get_context_window():.2%} "})
+        content = dictionary.get("content")
+        if isinstance(content, str):
+            count += len(tokenizer.encode(content))
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    count += len(tokenizer.encode(part["text"]))
+        for tc in (dictionary.get("tool_calls") or []):
+            func = tc.get("function") or {}
+            if func.get("name"):
+                count += len(tokenizer.encode(func["name"]))
+            if func.get("arguments"):
+                count += len(tokenizer.encode(func["arguments"]))
+    return count
+
+def token_count_process(collect,messages:list):
+    count = _count_tokens(messages)
+    window, note = _get_context_window()
+    if window:
+        content = f"当前上下文窗口共计: {count} tokens(含文本与工具参数, 不含图片), 模型窗口: {window}, 占用: {count/window:.2%}"
+    else:
+        content = f"当前上下文窗口共计: {count} tokens(含文本与工具参数, 不含图片), 模型窗口未知({note}), 无法给出占用比例"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
     return messages
 
-def image_expire(messages:list, expire_window:int = 10):
+def context_manage(messages:list, expire_window:int = 10):
     for i in range(len(messages)):
         if messages[i]["role"] == "user":
             if isinstance(messages[i]["content"],list):
                 if len(messages) - 1 - i > expire_window:
                     messages[i]["content"] = "[ - 图片已过期 - ]"
+        if messages[i]["role"] == "tool":
+            if isinstance(messages[i]["content"],str) and messages[i]["content"].startswith("[web_module]"):
+                if len(messages) - 1 - i > expire_window:
+                    messages[i]["content"] = "[ - 内容已过期 - ]"
 
 def send():
     res = client.chat.completions.create(
@@ -534,8 +673,16 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         handle_exit(collect,messages)
     elif collect["name"] == "get_memory_index":
         messages = handle_index(collect,messages)
+    elif collect["name"] == "web_search":
+        messages = search_process(collect,messages)
+    elif collect["name"] == "web_fetch":
+        messages = fetch_process(collect,messages)
+    elif collect["name"] == "web_search_help":
+        messages = web_help_process(collect,messages)
+    elif collect["name"] == "ptc":
+        messages = ptc_handle(collect,messages)
     else:
-        pass
+        messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"未知工具: {collect['name']}"})
     if utils.pause.is_set():
         messages.append({"role":"user","content":"[Notification]: 用户已请求停止tool calling循环, 请立即终止当前工作"})
         utils.pause.clear()
@@ -633,7 +780,7 @@ def main():
                 toaster("finish")
 
             renderer.print()
-            image_expire(messages)
+            context_manage(messages)
     except InterruptedError:
         root.info("Agent主动退出")
     finally:
