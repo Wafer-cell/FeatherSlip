@@ -29,6 +29,7 @@ import msvcrt
 import time
 import winotify
 import typing
+import sys
 
 root = logging.getLogger()
 root.handlers.clear()
@@ -40,6 +41,8 @@ renderer = console.Renderer()
 root.info("正在加载分词器")
 tokenizer = tiktoken.get_encoding("o200k_base")
 root.debug(f"当前总tool数: {len(tool_defs.TOOLS)}")
+SHELL_WORKER_PORT = 10721
+SHELL_WORKER_URL = f"http://127.0.0.1:{SHELL_WORKER_PORT}"
 
 root.info("分词器已加载")
 if os.path.exists("./config.yaml"):
@@ -97,6 +100,84 @@ def backend_powershell_worker():
         command = utils.command_pipe.get()
         res = subprocess.run(["powershell","-Command",command])
         utils.command_out_pipe.put((res.returncode,res.stdout,res.stderr))
+HIGH_SHELL_TIMEOUT = 120.0
+
+
+def _decode_worker_output(data) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, bytes):
+        for enc in ("utf-8", "gbk"):
+            try:
+                return data.decode(enc)
+            except UnicodeDecodeError:
+                continue
+        return data.decode("utf-8", errors="replace")
+    return str(data)
+
+
+def _parse_legacy_shell_response(data: dict) -> tuple:
+    raw = str(data.get("respond", ""))
+    start = raw.find("(")
+    if start < 0:
+        return (-1, "", f"无法解析 worker 返回: {raw[:200]}")
+    try:
+        code, out, err = ast.literal_eval(raw[start:])
+    except Exception:
+        return (-1, "", f"无法解析 worker 返回: {raw[:200]}")
+    return (int(code), _decode_worker_output(out), _decode_worker_output(err))
+
+
+def high_shell_run(command: str, timeout: float = HIGH_SHELL_TIMEOUT) -> tuple:
+    """把一条命令丢给高权限 shell_worker 执行, 返回 (returncode, stdout, stderr)。
+
+    不抛异常: worker 没起来 / 权限不够 / 超时, 统一 returncode = -1, 原因写进 stderr。
+    """
+    payload = {"command": command, "timeout": timeout}
+    try:
+        res = requests.post(f"{SHELL_WORKER_URL}/run", json=payload, timeout=timeout + 15)
+        if res.status_code == 405:
+            res = requests.get(f"{SHELL_WORKER_URL}/run",
+                               params={"commands": command}, timeout=timeout + 15)
+    except requests.exceptions.Timeout:
+        return (-1, "", f"高权限命令超过 {timeout}s 仍无响应, 已放弃等待"
+                        f"(旧版 worker 不支持中止, 命令可能还在后台跑)")
+    except Exception as e:
+        return (-1, "", f"high shell worker 不可达: {e}")
+    if res.status_code == 200 and not res.headers.get("Content-Type", "").startswith("application/json"):
+        return (-1, "", f"high shell worker 返回非 JSON: {res.text[:200]}")
+    if res.status_code != 200:
+        return (-1, "", f"high shell worker 返回 HTTP {res.status_code}")
+    try:
+        data = res.json()
+    except Exception:
+        return (-1, "", f"high shell worker 返回非 JSON: {res.text[:200]}")
+    if "returncode" in data:
+        return (int(data["returncode"]), data.get("stdout") or "", data.get("stderr") or "")
+    return _parse_legacy_shell_response(data)
+
+
+def backend_high_shell_worker():
+    """队列版接口, 用法和 backend_powershell_worker 一样:
+
+    往 utils.high_command_pipe 丢 str, 或 (command, timeout) 元组,
+    结果从 utils.high_command_out_pipe 取 (returncode, stdout, stderr)。
+    """
+    while True:
+        item = utils.high_command_pipe.get()
+        if isinstance(item, (tuple, list)):
+            command = item[0]
+            timeout = float(item[1]) if len(item) > 1 else HIGH_SHELL_TIMEOUT
+        else:
+            command = item
+            timeout = HIGH_SHELL_TIMEOUT
+        try:
+            utils.high_command_out_pipe.put(high_shell_run(str(command), timeout))
+        except Exception as e:
+            root.exception(f"高权限命令执行异常: {e}")
+            utils.high_command_out_pipe.put((-1, "", f"内部异常: {e}"))
+
+
 
 def backend_pause():
     while True:
@@ -583,7 +664,7 @@ def process():
         order = []
         temp = ""
         thinking = False
-        renderer.reset()
+        renderer.reset(keep_state=True)
         for result in send():
             renderer.buf(result)
             renderer.print() 
@@ -606,9 +687,9 @@ def process():
                         c["params"] += tc.function.arguments
                     if c["assist"] == "":
                         c["assist"] = temp
-                        temp = ""
-        renderer.flush()  
+                        temp = ""  
         result_list = [collectors[i] for i in order]
+        renderer.flush(sealed=not result_list)
         if result_list:
             result_list[0]["assist"] = temp
         elif temp:
@@ -703,6 +784,83 @@ r'''
 '''
     return _
 
+def _shell_worker_probe(timeout: float = 0.5):
+    try:
+        res = requests.get(f"{SHELL_WORKER_URL}/check", timeout=timeout)
+    except Exception:
+        return False, ""
+    if res.status_code == 200:
+        return True, res.text.strip()
+    return False, ""
+
+def _ps_quote(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+def _wait_shell_worker(timeout: float = 20.0, interval: float = 0.5):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        up, level = _shell_worker_probe()
+        if up:
+            root.info(f"高权限 worker 就绪, 当前权限: {level}")
+            return level
+        time.sleep(interval)
+    root.warning(f"高权限 worker 在 {timeout}s 内未就绪, 可能UAC被拒绝或进程秒退")
+    return None
+
+def shell_worker_handler() -> str:
+    up, level = _shell_worker_probe()
+    if up:
+        root.info(f"shell_worker 已在运行({level}), 复用现有实例")
+        return f"reuse: {level}"
+
+    base = os.path.dirname(os.path.abspath(__file__))
+    script = os.path.join(base, "shell_worker.py")
+    if not os.path.exists(script):
+        root.error("shell_worker.py 不存在, 无法拉起高权限 worker")
+        return "missing shell_worker.py"
+
+    venv_python = os.path.join(base, "FSEnv", "Scripts", "python.exe")
+    interpreter = venv_python if os.path.exists(venv_python) else sys.executable
+
+    script_ps = (
+        f"$exe = {_ps_quote(interpreter)}\n"
+        f"$spt = {_ps_quote(script)}\n"
+        f"$wd = {_ps_quote(base)}\n"
+        "$arg = '-u \"' + $spt + '\"'\n"
+        "Start-Process -FilePath $exe -ArgumentList $arg -WorkingDirectory $wd -Verb RunAs -WindowStyle Hidden\n"
+    )
+    encoded = base64.b64encode(script_ps.encode("utf-16-le")).decode("ascii")
+    try:
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except Exception as e:
+        root.exception(f"拉起 shell_worker 失败: {e}")
+        return f"spawn failed: {e}"
+
+    root.info("已通过 runas 请求高权限, 等待 shell_worker 就绪")
+    threading.Thread(target=_wait_shell_worker, daemon=True).start()
+    return "spawned"
+
+
+def shell_worker_shutdown():
+    up, level = _shell_worker_probe()
+    if not up:
+        root.info("shell_worker 未在运行, 无需关闭")
+        return "not running"
+    try:
+        res = requests.get(f"{SHELL_WORKER_URL}/kill", timeout=2.0)
+    except Exception as e:
+        root.exception(f"请求 shell_worker 退出失败: {e}")
+        return f"kill failed: {e}"
+    root.info(f"已请求 shell_worker 退出({level}), 返回 {res.status_code}, 它将在5s后自行结束")
+    return f"kill sent: {level}"
+
+
 def main():
     global messages, pending, pos_data
     praser = argparse.ArgumentParser(description="FeatherSlip CLI - Experimental RP Agent - v1.2.0")
@@ -730,10 +888,13 @@ def main():
     print("FeatherSlip CLI\n\n======================\n")
     root.info(_useless_but_nice_splash())
     root.info("FeatherSlip CLI - Log")
+    shell_worker_handler()
     proc_thread = threading.Thread(target=process,daemon=True)
     proc_thread.start()
     bpwp = threading.Thread(target=backend_powershell_worker,daemon=True)
     bpwp.start()
+    bhsw = threading.Thread(target=backend_high_shell_worker,daemon=True)
+    bhsw.start()
     bpp = threading.Thread(target=backend_pause,daemon=True)
     bpp.start()
     utils.backend_ready.set()
@@ -768,22 +929,29 @@ def main():
                     utils.pause.clear()
                     break
                 try:
+                    renderer.tool_begin(collect["name"] or "tool")
                     messages,pos_data = dispatcher(collect,messages,pos_data)
+                    renderer.tool_end(True)
                 except InterruptedError:
+                    renderer.tool_end(True)
                     raise
                 except Exception as e:
+                    renderer.tool_end(True)
                     root.exception(f"调度 {collect['name']} 失败: {e}")
                     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"工具执行异常: {e}"})
 
             if result or not pending:
                 utils.backend_ready.set()
                 toaster("finish")
-
-            renderer.print()
+            if pending:
+                renderer.print()
+            else:
+                renderer.flush()
             context_manage(messages)
     except InterruptedError:
         root.info("Agent主动退出")
     finally:
+        shell_worker_shutdown()
         root.info("FeatherSlip已退出")
 if __name__ == "__main__":
     main()

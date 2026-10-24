@@ -429,11 +429,11 @@ TOOLS = [
                 "properties":{
                     "code":{
                         "type":"string",
-                        "description":"要写入的python程序(目前没啥用的PTC引擎只能执行python程序), 要求输出走print或stdout, 输入硬编码(本质开subprocess执行python脚本并将输出原样输出)"
+                        "description":"要写入的python程序(PTC引擎, 但只能执行python程序), 要求输出走print或stdout, 输入硬编码(本质开subprocess执行python脚本并将输出原样输出)"
                     }
                 },
                 "required":["code"]
             }
         }
-    }   
+    }
 ]

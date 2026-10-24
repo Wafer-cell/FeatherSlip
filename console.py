@@ -1,6 +1,18 @@
 import shutil
 import sys
+import threading
+import time
+
 from wcwidth import wcwidth
+
+
+GRAY = "\033[38;2;130;130;130m"
+GRAY_DIM = "\033[38;2;88;88;88m"
+RESET = "\033[0m"
+
+RUNNING_MARK = "\u25b8"   # ▸
+DONE_MARK = "\u2713"      # ✓
+FAIL_MARK = "\u00d7"      # ×
 
 
 class Renderer:
@@ -13,6 +25,20 @@ class Renderer:
         self._cur = ""
         self._cur_w = 0
         self._state = None
+        self._lock = threading.RLock()
+
+        self._tool_name = ""
+        self._tool_t0 = 0.0
+        self._tool_running = False
+        self._ticker = None
+        self._ticker_stop = threading.Event()
+
+    # ---------- 底层写 ----------
+
+    def _write(self, text):
+        with self._lock:
+            sys.stdout.write(text)
+            sys.stdout.flush()
 
     @staticmethod
     def _w(ch):
@@ -21,19 +47,35 @@ class Renderer:
     def _text_w(self, text):
         return sum(self._w(c) for c in text)
 
+    def _truncate(self, text, limit):
+        w = 0
+        out = []
+        for ch in text:
+            cw = self._w(ch)
+            if w + cw > limit:
+                break
+            out.append(ch)
+            w += cw
+        return "".join(out)
+
+    # ---------- 边框 ----------
+
     def _head(self, text):
+        text = self._truncate(text, self.inner)
         rest = self.inner - self._text_w(text)
         l = rest // 2
         r = rest - l
         return f"╔{'═' * l}{text}{'═' * r}╗"
 
     def _mid(self, text):
+        text = self._truncate(text, self.inner)
         rest = self.inner - self._text_w(text)
         l = rest // 2
         r = rest - l
         return f"╠{'═' * l}{text}{'═' * r}╣"
 
     def _end(self, text):
+        text = self._truncate(text, self.inner)
         rest = self.inner - self._text_w(text)
         l = rest // 2
         r = rest - l
@@ -43,17 +85,22 @@ class Renderer:
         pad = self.inner - self._text_w(text)
         return f"║{text}{' ' * max(pad, 0)}║"
 
+    def _boxed_colored(self, text, color):
+        text = self._truncate(text, self.inner - 2)
+        pad = self.inner - self._text_w(text)
+        return f"║{color}{text}{RESET}{' ' * max(pad, 0)}║"
+
+    # ---------- 行操作 ----------
+
     def _commit(self):
         """把当前行正式写出去并换行（之后不再修改）"""
-        sys.stdout.write("\r\033[K" + self._boxed(self._cur) + "\n")
-        sys.stdout.flush()
+        self._write("\r\033[K" + self._boxed(self._cur) + "\n")
         self._cur = ""
         self._cur_w = 0
 
     def _redraw(self):
         """当前行原地覆盖重画，不换行"""
-        sys.stdout.write("\r\033[K" + self._boxed(self._cur))
-        sys.stdout.flush()
+        self._write("\r\033[K" + self._boxed(self._cur))
 
     def _feed(self, text):
         for ch in text:
@@ -66,47 +113,116 @@ class Renderer:
             self._cur += ch
             self._cur_w += w
 
+    # ---------- 工具状态行 ----------
+
+    def _status_text(self):
+        el = time.monotonic() - self._tool_t0
+        return f"{RUNNING_MARK} {self._tool_name}  运行中 {el:4.1f}s"
+
+    def _status_line(self):
+        return self._boxed_colored(self._status_text(), GRAY)
+
+    def _redraw_status(self):
+        with self._lock:
+            if not self._tool_running:
+                return
+            sys.stdout.write("\r\033[K" + self._status_line())
+            sys.stdout.flush()
+
+    def _ticker_loop(self):
+        while not self._ticker_stop.wait(0.4):
+            self._redraw_status()
+
+    def tool_begin(self, name):
+        """工具开始执行：借当前一行动态显示，不封底框"""
+        with self._lock:
+            if self._state == "closed":
+                self._state = None
+            if self._cur:
+                self._commit()
+            if self._state is None:
+                self._state = "thinking"
+                sys.stdout.write(self._head("Thinking") + "\n")
+                sys.stdout.flush()
+            self._tool_name = name
+            self._tool_t0 = time.monotonic()
+            self._tool_running = True
+            sys.stdout.write(self._status_line())
+            sys.stdout.flush()
+
+        self._ticker_stop.clear()
+        self._ticker = threading.Thread(target=self._ticker_loop, daemon=True)
+        self._ticker.start()
+
+    def tool_end(self, ok=True):
+        """工具执行结束：把状态行改成定格的灰色结果行"""
+        self._ticker_stop.set()
+        t = self._ticker
+        self._ticker = None
+        if t is not None:
+            t.join(0.6)
+
+        with self._lock:
+            if not self._tool_running:
+                return
+            el = time.monotonic() - self._tool_t0
+            mark = DONE_MARK if ok else FAIL_MARK
+            text = f"{mark} {self._tool_name}  {el:.1f}s"
+            sys.stdout.write("\r\033[K" + self._boxed_colored(text, GRAY_DIM) + "\n")
+            sys.stdout.flush()
+            self._tool_running = False
+            self._cur = ""
+            self._cur_w = 0
+
+    # ---------- 主流程 ----------
+
     def buf(self, chunk):
         self.thinking_buf.append(chunk[0])
         self.content_buf.append(chunk[1])
 
-    def reset(self):
+    def reset(self, keep_state=False):
+        """keep_state=True 时保留框的开启状态，只清空缓冲（用于同一轮工具调用后的续写）"""
+        if keep_state and self._cur:
+            self._commit()
         self.thinking_buf.clear()
         self.content_buf.clear()
         self._cur = ""
         self._cur_w = 0
-        self._state = None
+        if not keep_state:
+            self._state = None
 
     def print(self):
         if self._state is None:
-            sys.stdout.write(self._head("═══Thinking═══") + "\n")
-            sys.stdout.flush()
+            self._write(self._head("Thinking") + "\n")
             self._state = "thinking"
 
         if self._state == "thinking":
             new = "".join(self.thinking_buf)
             self.thinking_buf.clear()
-            self._feed(new)
-            self._redraw()
+            if new:
+                self._feed(new)
+                if self._cur:
+                    self._redraw()
             if any(self.content_buf):
                 if self._cur:
                     self._commit()
-                sys.stdout.write(self._mid("") + "\n")
-                sys.stdout.flush()
+                self._write(self._mid("") + "\n")
                 self._state = "content"
 
         if self._state == "content":
             new = "".join(self.content_buf)
             self.content_buf.clear()
-            self._feed(new)
-            self._redraw()
+            if new:
+                self._feed(new)
+                if self._cur:
+                    self._redraw()
 
-    def flush(self):
-        """流结束：收尾当前行 + 补底边"""
+    def flush(self, sealed=True):
+        """流结束：收尾当前行；sealed=False 时保留底边，等下一轮接着写"""
         self.print()
         if self._state in ("thinking", "content"):
             if self._cur:
                 self._commit()
-            sys.stdout.write(self._end("") + "\n")
-            sys.stdout.flush()
-            self._state = "closed"
+            if sealed:
+                self._write(self._end("") + "\n")
+                self._state = "closed"
