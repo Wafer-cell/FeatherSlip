@@ -1,97 +1,257 @@
 import json
 import os
-import openai
 import copy
+import re
+import datetime
+
+import openai
+
+RAW_DIR = "./raw_memories"
+RAW_SEG_LIMIT = 1200      # 单段原文保留的最长字符数
+RAW_FETCH_LIMIT = 6       # 单条事件最多挂几段原文
+MEMORY_PATH = "./memory.json"
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _atomic_dump(path: str, data):
+    """先写临时文件再替换, 避免中途失败留下半截 JSON"""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
 class MemoryManager:
-    def __init__(self,client:openai.OpenAI,core_config:dict):
-        if os.path.exists("./memory.json"):
-            pass
-        else:
-            with open("./memory.json","w",encoding="utf-8") as f:
-                json.dump({},f,ensure_ascii=False)
-
-        with open("./memory.json","r",encoding="utf-8") as f:
+    def __init__(self, client: openai.OpenAI, core_config: dict):
+        os.makedirs(RAW_DIR, exist_ok=True)
+        if not os.path.exists(MEMORY_PATH):
+            _atomic_dump(MEMORY_PATH, {})
+        with open(MEMORY_PATH, "r", encoding="utf-8") as f:
             self.memory = json.load(f)
         self.client = client
         self.core_config = core_config
-        self.current_memory = ""
-        self.current_raw_messages = []
 
-    def __process(self,messages:list):
+    # ---------- 底层 ----------
+
+    def __process(self, messages: list):
         res = self.client.chat.completions.create(
             messages=messages,
             model=self.core_config["model"],
             stream=False,
             temperature=0.3,
-            response_format={"type":"json_object"}
+            response_format={"type": "json_object"},
         )
-        result = res.choices[0].message.content
-        return result
+        return res.choices[0].message.content
 
-    def generate(self,messages:list,positive:list = [],negative:list = []):
-        if self.current_raw_messages == []:
-            self.current_raw_messages = messages
-            dummy = []
+    @staticmethod
+    def _flatten(messages: list) -> list:
+        """把上下文压成 [{role, content}] 的扁平列表, 索引即 raw_idx 的坐标"""
+        flat = []
+        for msg in messages:
+            role = msg.get("role")
+            content = msg.get("content")
+            if isinstance(content, list):
+                parts = []
+                for part in content:
+                    if isinstance(part, dict) and isinstance(part.get("text"), str):
+                        parts.append(part["text"])
+                    else:
+                        parts.append("[图片]")
+                content = "\n".join(parts)
+            content = content or ""
+            for tc in (msg.get("tool_calls") or []):
+                name = ((tc.get("function") or {}).get("name")) or "tool"
+                content = (content + f"\n[调用工具: {name}]").strip()
+            if not str(content).strip():
+                continue
+            flat.append({"role": role or "unknown", "content": str(content)})
+        return flat
+
+    @staticmethod
+    def _norm_idx(raw_idx) -> list:
+        if raw_idx is None:
+            return []
+        if isinstance(raw_idx, int):
+            return [raw_idx]
+        if not isinstance(raw_idx, list):
+            return []
+        out = []
+        for i in raw_idx:
+            if isinstance(i, bool):
+                continue
+            if isinstance(i, int):
+                out.append(i)
+            elif isinstance(i, str) and i.strip().lstrip("-").isdigit():
+                out.append(int(i.strip()))
+        return out
+
+    def _validate(self, obj, today: str) -> tuple:
+        """校验中枢返回的 JSON, 返回 (date, events); 不合法抛 ValueError"""
+        if not isinstance(obj, dict):
+            raise ValueError("顶层不是对象")
+        date = obj.get("date")
+        if not isinstance(date, str) or not _DATE_RE.match(date.strip()):
+            date = today
         else:
-            dummy = copy.deepcopy(messages)
-            delta = []
-            for i in dummy:
-                if i not in self.current_raw_messages:
-                    delta.append(i)
-                else:
-                    pass
-        messages = self._expire(messages)
-        res = str(dummy) if dummy != [] else ""
-        res = ""
-        sys_prompt = "你是这位RP角色的记忆中枢, 你需要将这份上下文列表提取、浓缩成一个JSON对象, 格式如下: {'date':[{'event_title(事件名)':'string','sum(事件摘要)':'string','raw(与该事件有关的原始上下文片段)':[{'role':'xxx','content':'xxx'}...(原始上下文片段)]}]}; 保留精确到天的时间。同时会给你两份由RP主模型给出的事件列表, 一份是角色不想记住的事件, 另一份则是想要记住的重要事件, 你可以用于参考 | 关于人称与语气: 请以角色的第一人称视角书写摘要, 保留其主观感受、判断与口吻, 不要将'我'改写成冷冰冰的第三人称档案腔; 你是ta的记忆中枢, 而不是外部观察者 | 关于格式: 你必须输出合法JSON, 摘要正文里请勿直接使用英文双引号, 如需引用请改用中文引号「」 | 注意: 你的输出将被直接拼接入新的上下文，请不要输出非摘要以外的任何内容 | 附: 角色是一只带有傲娇属性的猫娘, 在提取记忆时可适当保留其语言特色 | "
-        input_prompt = f"[feeder]这是原始上下文列表: {str(messages)} | 模型给出的重要事件列表: {str(positive)} | 模型给出的负面事件列表: {str(negative)} | delta: {res}"
-        message = []
-        message.append({"role":"system","content":sys_prompt})
-        message.append({"role":"user","content":input_prompt})
-        result = self.__process(message)
-        if not result:
-            return None
-        try:
-            json.loads(result)
-        except json.JSONDecodeError:
-            message.append({"role":"assistant","content":result})
-            message.append({"role":"user","content":"上一个输出不是合法JSON, 通常是摘要正文里混入了英文双引号导致。请重新只输出一个合法JSON对象, 正文里如需引用请改用中文引号「」, 不要输出JSON以外的任何内容。"})
+            date = date.strip()
+        events = obj.get("events")
+        if not isinstance(events, list) or not events:
+            raise ValueError("events 缺失或为空")
+
+        clean = []
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            title = ev.get("title") or ev.get("event_title") or ev.get("事件名")
+            summary = ev.get("sum") or ev.get("summary") or ev.get("摘要")
+            if not isinstance(title, str) or not isinstance(summary, str):
+                continue
+            if not title.strip() or not summary.strip():
+                continue
+            clean.append({
+                "title": title.strip(),
+                "sum": summary.strip(),
+                "raw_idx": self._norm_idx(ev.get("raw_idx") or ev.get("raw")),
+            })
+        if not clean:
+            raise ValueError("没有任何一条事件同时具备 title 与 sum")
+        return date, clean
+
+    def _store_raw(self, date: str, events: list, flat: list) -> None:
+        """把事件引用的原始片段落到 raw_memories/<date>.json, 事件里只留索引"""
+        path = os.path.join(RAW_DIR, f"{date}.json")
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                pool = json.load(f)
+            if not isinstance(pool, list):
+                pool = []
+        else:
+            pool = []
+
+        for ev in events:
+            picked = []
+            for i in ev.get("raw_idx", [])[:RAW_FETCH_LIMIT]:
+                if 0 <= i < len(flat):
+                    seg = dict(flat[i])
+                    if len(seg["content"]) > RAW_SEG_LIMIT:
+                        seg["content"] = seg["content"][:RAW_SEG_LIMIT] + " ...[已截断]"
+                    picked.append(seg)
+            if not picked:            # 模型没给索引时退化成用摘要本身占位
+                picked.append({"role": "system", "content": f"[无原文片段] {ev['title']}"})
+            base = len(pool)
+            pool.extend(picked)
+            ev["raw_ref"] = [base + k for k in range(len(picked))]
+            ev.pop("raw_idx", None)
+
+        _atomic_dump(path, pool)
+
+    def _persist(self):
+        _atomic_dump(MEMORY_PATH, self.memory)
+
+    # ---------- 对外 ----------
+
+    def generate(self, messages: list, positive: list = [], negative: list = []):
+        today = datetime.date.today().isoformat()
+        flat = self._flatten(messages)   # _flatten 自己会把图片折成 [图片] 并保留文字段
+        context_block = "\n".join(
+            f"[{i}] {json.dumps(seg, ensure_ascii=False)}" for i, seg in enumerate(flat)
+        )
+
+        sys_prompt = (
+            "你是这位RP角色的记忆中枢, 你需要将这份上下文列表提取、浓缩成一个JSON对象, 格式如下:"
+            "{'date':'YYYY-MM-DD', 'events':[{'title':'事件名', 'sum':'事件摘要', 'raw_idx':[与该事件有关的上下文编号]}]};"
+            "raw_idx 填上面上下文列表中方括号里的编号(整数), 只填真正相关的那几条, 一条事件不超过 6 个; "
+            "date 用提供给你的当天日期, 不要自己编。"
+            "同时会给你两份由RP主模型给出的事件列表, 一份是角色不想记住的事件, 另一份则是想要记住的重要事件, 你可以用于参考 | "
+            "关于人称与语气: 请以角色的第一人称视角书写摘要, 保留其主观感受、判断与口吻, 不要将'我'改写成冷冰冰的第三人称档案腔; "
+            "你是ta的记忆中枢, 而不是外部观察者 | "
+            "关于格式: 你必须输出合法JSON, 摘要正文里请勿直接使用英文双引号, 如需引用请改用中文引号「」 | "
+            "注意: 你的输出将被直接拼接入新的上下文，请不要输出非摘要以外的任何内容 | "
+            "附: 角色是一只带有傲娇属性的猫娘, 在提取记忆时可适当保留其语言特色 |"
+        )
+        input_prompt = (
+            f"[feeder]今天是 {today} | 上下文列表:\n{context_block}\n\n"
+            f"| 模型给出的重要事件列表: {str(positive)} | 模型给出的负面事件列表: {str(negative)}"
+        )
+        message = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": input_prompt},
+        ]
+
+        date, events = None, None
+        last_err = ""
+        for attempt in range(2):
             result = self.__process(message)
-        self.current_memory = result
-        self.save()
-        self.current_memory = ""
-        return result
+            if not result:
+                last_err = "模型返回空内容"
+                continue
+            try:
+                date, events = self._validate(json.loads(result), today)
+                break
+            except (json.JSONDecodeError, ValueError) as e:
+                last_err = str(e)
+                message.append({"role": "assistant", "content": result})
+                message.append({
+                    "role": "user",
+                    "content": (
+                        f"上一个输出不可用({last_err})。请重新只输出一个合法JSON对象, 结构必须是 "
+                        "{'date':'YYYY-MM-DD','events':[{'title':'...','sum':'...','raw_idx':[整数...]}]}, "
+                        "正文里如需引用请改用中文引号「」, 不要输出JSON以外的任何内容。"
+                    ),
+                })
+        if events is None:
+            print(f"[memory] 归档失败: {last_err}")
+            return None
 
-    def save(self):
-        if self.current_memory:
-            data = json.loads(self.current_memory)
-            self.memory[data["index"]] = data["sum"]
+        self._store_raw(date, events, flat)
+        self.memory.setdefault(date, []).extend(events)
+        self._persist()
+        return json.dumps({"date": date, "events": events}, ensure_ascii=False)
 
-        with open("./memory.json","w",encoding="utf-8") as f:
-            json.dump(self.memory,f,ensure_ascii=False)
-
-    def recall(self,date:str):
-        if date in self.memory:
-            return self.memory[date]
-        else:
+    def recall(self, date: str):
+        if date not in self.memory:
             return [None]
+        events = self.memory[date]
+        path = os.path.join(RAW_DIR, f"{date}.json")
+        pool = []
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    pool = json.load(f)
+                if not isinstance(pool, list):
+                    pool = []
+            except (json.JSONDecodeError, OSError):
+                pool = []
 
-    def _expire(self,messages:list):
+        out = []
+        for ev in events:
+            if isinstance(ev, str):        # 兼容旧版纯字符串归档
+                out.append(ev)
+                continue
+            if not isinstance(ev, dict):
+                continue
+            raw = [pool[r] for r in ev.get("raw_ref", []) if isinstance(r, int) and 0 <= r < len(pool)]
+            out.append({
+                "title": ev.get("title", ""),
+                "sum": ev.get("sum", ""),
+                "raw": raw,
+            })
+        return out or [None]
+
+    def _expire(self, messages: list):
         dummy = copy.deepcopy(messages)
         for i in range(len(dummy)):
-            if dummy[i]["role"] == "user":
-                if isinstance(dummy[i]["content"],list):
+            if dummy[i].get("role") == "user":
+                if isinstance(dummy[i].get("content"), list):
                     dummy[i]["content"] = "[ - 图片已压缩 - ]"
         return dummy
 
     def system_prompt_hook(self):
-        if len(self.memory.keys()) != 0:
-            temp = str(list(self.memory.keys())[-1])
-        else:
-            temp = "[暂无记忆]"
+        dates = [d for d in self.memory.keys() if _DATE_RE.match(str(d))]
+        temp = max(dates) if dates else "[暂无记忆]"
         return f" | 当前记忆中枢保留的最后一条记忆的日期索引: {temp} , 建议在用户第一轮对话开始后, 输出回复前先recall一下过去的事情"
 
     def export_index(self):
-        return str(list(self.memory.keys()))
+        return str(sorted(self.memory.keys()))
