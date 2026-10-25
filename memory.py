@@ -129,8 +129,13 @@ class MemoryManager:
                 content = "\n".join(parts)
             content = content or ""
             for tc in (msg.get("tool_calls") or []):
-                name = ((tc.get("function") or {}).get("name")) or "tool"
-                content = (content + f"\n[调用工具: {name}]").strip()
+                fn = tc.get("function") or {}
+                name = fn.get("name") or "tool"
+                args = str(fn.get("arguments") or "")
+                # 同一次会话里同名工具会被调用很多次, 必须带区分标识,
+                # 否则扁平化后是同一串字符: raw_idx 指不准, 游标 tail 也会出现重复哈希
+                tag = str(tc.get("id") or "")[-8:] or _msg_hash({"role": "call", "content": name + args})[:8]
+                content = (content + f"\n[调用工具: {name}#{tag}]").strip()
             if not str(content).strip():
                 continue
             flat.append({"role": role or "unknown", "content": str(content)})
