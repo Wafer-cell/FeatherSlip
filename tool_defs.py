@@ -430,9 +430,18 @@ TOOLS = [
                     "code":{
                         "type":"string",
                         "description":"要写入的python程序(PTC引擎, 但只能执行python程序), 要求输出走print或stdout, 输入硬编码(本质开subprocess执行python脚本并将输出原样输出)"
+                    },
+                    "level":{
+                        "type":"string",
+                        "description":"选择ptc执行时的等级(normal为使用常规权限, 无需特别审核; high为使用管理员权限运行, 需要用户二次确认)",
+                        "enum":["normal","high"]
+                    },
+                    "timeout":{
+                        "type": "number",
+                        "description":"执行超时",
                     }
                 },
-                "required":["code"]
+                "required":["code","level","timeout"]
             }
         }
     }

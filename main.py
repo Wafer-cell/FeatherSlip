@@ -24,7 +24,7 @@ from rglob import find_all
 import memory
 import datetime
 import tiktoken
-import ast
+import win32con
 import msvcrt
 import time
 import winotify
@@ -220,12 +220,24 @@ def handle_exit(collect, messages: list):
     raise InterruptedError("Agent愧对于江东父老")
 
 def ptc_handle(collect,messages:list):
+    result = (-114514,"","")
     param = json.loads(collect["params"])
+    level = param["level"]
     code = param["code"]
+    timeout = param["timeout"]
     with open("./ptc.py","w",encoding="utf-8") as f:
         f.write(code)
-    res = subprocess.run(["powershell.exe","-Command",r"(Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned) ; (& z:\personal\main\FeatherSlip\FSEnv\Scripts\Activate.ps1) ; (& python ptc.py)"],capture_output=True,shell=True)
-    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"returncode: {res.returncode} | stdout: {res.stdout}"})
+    command = r"(Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned) ; (& z:\personal\main\FeatherSlip\FSEnv\Scripts\Activate.ps1) ; (& python ptc.py)"
+    if level == "normal":
+        res = subprocess.run(["powershell.exe","-Command",command],capture_output=True,shell=True,timeout=timeout)
+        result = (res.returncode,res.stdout,res.stderr)
+    else:
+        confirm = win32api.MessageBox(0,"是否允许Agent以管理员权限进行操作?","安全确认",win32con.MB_YESNO)
+        if confirm == win32con.IDYES:
+            result = high_shell_run(command,timeout)
+        else:
+            result = (-1,"","用户拒绝以高权限进行操作")
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"returncode: {result[0]} | stdout: {result[1]} | stderr: {result[2]}"})
     return messages    
 
 def handle_important(collect,messages:list):
