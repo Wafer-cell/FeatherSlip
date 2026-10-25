@@ -18,6 +18,6 @@ ptc.py
 shmup
 backups
 raw_memories
-memory_marks.json
 memory.json.bak-*
-memory_marks.json.bak-*
+memory_cursor.json
+memory_cursor.json.bak-*

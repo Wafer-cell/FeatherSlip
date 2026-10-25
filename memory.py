@@ -11,8 +11,8 @@ RAW_DIR = "./raw_memories"
 RAW_SEG_LIMIT = 1200      # 单段原文保留的最长字符数
 RAW_FETCH_LIMIT = 6       # 单条事件最多挂几段原文
 MEMORY_PATH = "./memory.json"
-MARK_PATH = "./memory_marks.json"   # 已归档消息的哈希, 单独存, 不混进记忆本体
-MAX_MARKS = 5000          # 已归档消息哈希最多保留多少条
+CURSOR_PATH = "./memory_cursor.json"   # 归档游标: 上次归档到第几条 + 尾部哈希用于对齐
+CURSOR_TAIL = 16          # 存最近多少条的哈希做对齐校验
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -53,22 +53,52 @@ class MemoryManager:
             return {}
 
     @staticmethod
-    def _load_marks() -> list:
+    def _load_cursor():
+        """读取归档游标; 文件缺失或损坏一律返回 None(退化成全量归档)"""
         try:
-            with open(MARK_PATH, "r", encoding="utf-8") as f:
+            with open(CURSOR_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except (json.JSONDecodeError, OSError):
-            return []
-        if isinstance(data, dict):
-            data = data.get("archived_hashes")
-        if not isinstance(data, list):
-            return []
-        return [h for h in data if isinstance(h, str)]
+            return None
+        if not isinstance(data, dict):
+            return None
+        last_len = data.get("last_len")
+        tail = data.get("tail")
+        if not isinstance(last_len, int) or isinstance(last_len, bool) or last_len < 0:
+            return None
+        if not isinstance(tail, list):
+            tail = []
+        tail = [h for h in tail if isinstance(h, str)]
+        return {"last_len": last_len, "tail": tail}
 
     @staticmethod
-    def _save_marks(marks: list) -> None:
-        _atomic_dump(MARK_PATH, {"archived_hashes": marks[-MAX_MARKS:]})
+    def _save_cursor(flat: list) -> None:
+        tail = [_msg_hash(seg) for seg in flat[-CURSOR_TAIL:]]
+        _atomic_dump(CURSOR_PATH, {"last_len": len(flat), "tail": tail})
 
+    @staticmethod
+    def _resolve_start(flat: list, cursor) -> int:
+        """返回本次应该从第几条开始归档。0 = 全量, 否则为增量起点"""
+        if not cursor:
+            return 0
+        last_len = cursor["last_len"]
+        tail = cursor["tail"]
+        if last_len <= 0:
+            return 0
+        if last_len <= len(flat) and tail:
+            # 尾部窗口对齐: 上次归档前的末尾若干条是否还在原位置
+            window = [_msg_hash(seg) for seg in flat[max(0, last_len - len(tail)):last_len]]
+            if window == tail[-len(window):]:
+                return last_len
+        elif last_len <= len(flat):
+            return last_len
+        # 对不齐: 可能是上下文被换过/被截断, 试着从末尾往前找上次的最后一条
+        if tail:
+            wanted = tail[-1]
+            for i in range(len(flat) - 1, -1, -1):
+                if _msg_hash(flat[i]) == wanted:
+                    return i + 1
+        return 0
 
     # ---------- 底层 ----------
 
@@ -209,15 +239,12 @@ class MemoryManager:
 
     def generate(self, messages: list, positive: list = [], negative: list = []):
         today = datetime.date.today().isoformat()
-        flat = self._flatten(messages)
-
-        marks = set(self._load_marks())
-        fresh = [seg for seg in flat if _msg_hash(seg) not in marks]
-        if not fresh:
-            print("[memory] 没有尚未归档的上下文, 跳过这次归档")
+        flat_full = self._flatten(messages)
+        start = self._resolve_start(flat_full, self._load_cursor())
+        flat = flat_full[start:]
+        if not flat:
+            print(f"[memory] 没有尚未归档的上下文(游标 {start}/{len(flat_full)}), 跳过这次归档")
             return None
-        flat = fresh
-        new_hashes = [_msg_hash(seg) for seg in flat]
 
         context_block = "\n".join(
             f"[{i}] {json.dumps(seg, ensure_ascii=False)}" for i, seg in enumerate(flat)
@@ -274,7 +301,7 @@ class MemoryManager:
         existing = disk.get(date)
         self._store_raw(date, events, flat, existing if isinstance(existing, list) else [])
         self._commit(date, events)
-        self._save_marks(self._load_marks() + new_hashes)
+        self._save_cursor(flat_full)
         return json.dumps({"date": date, "events": events}, ensure_ascii=False)
 
     def recall(self, date: str):
