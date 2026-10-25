@@ -87,7 +87,7 @@ class MemoryManager:
                 out.append(int(i.strip()))
         return out
 
-    def _validate(self, obj, today: str) -> tuple:
+    def _validate(self, obj, today: str) -> tuple[str, list[dict]]:
         """校验中枢返回的 JSON, 返回 (date, events); 不合法抛 ValueError"""
         if not isinstance(obj, dict):
             raise ValueError("顶层不是对象")
@@ -201,7 +201,7 @@ class MemoryManager:
                         "正文里如需引用请改用中文引号「」, 不要输出JSON以外的任何内容。"
                     ),
                 })
-        if events is None:
+        if date is None or events is None:
             print(f"[memory] 归档失败: {last_err}")
             return None
 
