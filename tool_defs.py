@@ -438,7 +438,7 @@ TOOLS = [
                     },
                     "timeout":{
                         "type": "number",
-                        "description":"执行超时",
+                        "description":"执行超时(单位: 秒, 会被夹在 1 ~ 900 之间), 正常任务给 30~120 就够",
                     }
                 },
                 "required":["code","level","timeout"]

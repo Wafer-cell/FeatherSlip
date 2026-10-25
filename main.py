@@ -219,26 +219,74 @@ def handle_exit(collect, messages: list):
         f.write(base64.b64encode(dump_str.encode("utf-8")).decode("utf-8"))
     raise InterruptedError("Agent愧对于江东父老")
 
+PTC_TIMEOUT_MAX = 900.0
+PTC_OUTPUT_LIMIT = 15000
+
+
+def _clip_ptc_output(data, limit: int = PTC_OUTPUT_LIMIT) -> str:
+    text = _decode_worker_output(data)
+    if len(text) > limit:
+        return text[:limit] + f"\n... [输出已截断, 原长 {len(text)} 字符, 需要全文就让脚本自己写文件]"
+    return text
+
+
+def _ptc_paths():
+    base = os.path.dirname(os.path.abspath(__file__))
+    script = os.path.join(base, "ptc.py")
+    venv_python = os.path.join(base, "FSEnv", "Scripts", "python.exe")
+    interpreter = venv_python if os.path.exists(venv_python) else sys.executable
+    return base, script, interpreter
+
+
 def ptc_handle(collect,messages:list):
-    result = (-114514,"","")
     param = json.loads(collect["params"])
-    level = param["level"]
+    level = param.get("level", "normal")
     code = param["code"]
-    timeout = param["timeout"]
-    with open("./ptc.py","w",encoding="utf-8") as f:
+    try:
+        timeout = float(param.get("timeout") or 60.0)
+    except (TypeError, ValueError):
+        timeout = 60.0
+    timeout = max(1.0, min(timeout, PTC_TIMEOUT_MAX))
+
+    base, script, interpreter = _ptc_paths()
+    with open(script, "w", encoding="utf-8") as f:
         f.write(code)
-    command = r"(Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned) ; (& z:\personal\main\FeatherSlip\FSEnv\Scripts\Activate.ps1) ; (& python ptc.py)"
-    if level == "normal":
-        res = subprocess.run(["powershell.exe","-Command",command],capture_output=True,shell=True,timeout=timeout)
-        result = (res.returncode,res.stdout,res.stderr)
-    else:
+
+    if level == "high":
         confirm = win32api.MessageBox(0,"是否允许Agent以管理员权限进行操作?","安全确认",win32con.MB_YESNO)
-        if confirm == win32con.IDYES:
-            result = high_shell_run(command,timeout)
-        else:
+        if confirm != win32con.IDYES:
             result = (-1,"","用户拒绝以高权限进行操作")
-    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"returncode: {result[0]} | stdout: {result[1]} | stderr: {result[2]}"})
-    return messages    
+        else:
+            ps_cmd = f"$env:PYTHONIOENCODING='utf-8'; $env:PYTHONUTF8='1'; & '{interpreter}' -u '{script}'"
+            result = high_shell_run(ps_cmd, timeout)
+    else:
+        child_env = dict(os.environ)
+        child_env.update({"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"})
+        proc = subprocess.Popen(
+            [interpreter, "-u", script],
+            cwd=base,
+            env=child_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["taskkill","/PID",str(proc.pid),"/T","/F"], capture_output=True)
+            try:
+                out, err = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                out, err = b"", b""
+            err = (err or b"") + f"\n[超时] 超过 {timeout}s 未返回, 已 taskkill /T /F 杀掉整棵进程树".encode("utf-8")
+            proc.returncode = -1
+        result = (proc.returncode, out, err)
+
+    content = f"returncode: {result[0]} | stdout: {_clip_ptc_output(result[1])} | stderr: {_clip_ptc_output(result[2])}"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
+    return messages
 
 def handle_important(collect,messages:list):
     param = json.loads(collect["params"])
