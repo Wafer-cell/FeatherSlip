@@ -11,7 +11,7 @@ RAW_DIR = "./raw_memories"
 RAW_SEG_LIMIT = 1200      # 单段原文保留的最长字符数
 RAW_FETCH_LIMIT = 6       # 单条事件最多挂几段原文
 MEMORY_PATH = "./memory.json"
-META_KEY = "_meta"        # 归档游标等元数据, 不参与索引/注入
+MARK_PATH = "./memory_marks.json"   # 已归档消息的哈希, 单独存, 不混进记忆本体
 MAX_MARKS = 5000          # 已归档消息哈希最多保留多少条
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -51,6 +51,24 @@ class MemoryManager:
             return data if isinstance(data, dict) else {}
         except (json.JSONDecodeError, OSError):
             return {}
+
+    @staticmethod
+    def _load_marks() -> list:
+        try:
+            with open(MARK_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return []
+        if isinstance(data, dict):
+            data = data.get("archived_hashes")
+        if not isinstance(data, list):
+            return []
+        return [h for h in data if isinstance(h, str)]
+
+    @staticmethod
+    def _save_marks(marks: list) -> None:
+        _atomic_dump(MARK_PATH, {"archived_hashes": marks[-MAX_MARKS:]})
+
 
     # ---------- 底层 ----------
 
@@ -176,25 +194,14 @@ class MemoryManager:
 
         _atomic_dump(path, pool)
 
-    def _commit(self, date: str, events: list, new_hashes: list) -> None:
-        """以磁盘为准合并本次产出, 并把已归档消息的哈希记进 _meta"""
+    def _commit(self, date: str, events: list) -> None:
+        """以磁盘为准合并本次产出"""
         disk = self._load_disk()
         existing = disk.get(date)
         if not isinstance(existing, list):
             existing = []
             disk[date] = existing
         existing.extend(events)
-
-        meta = disk.get(META_KEY)
-        if not isinstance(meta, dict):
-            meta = {}
-        marks = meta.get("archived_hashes")
-        if not isinstance(marks, list):
-            marks = []
-        marks.extend(new_hashes)
-        meta["archived_hashes"] = marks[-MAX_MARKS:]
-        disk[META_KEY] = meta
-
         _atomic_dump(MEMORY_PATH, disk)
         self.memory = disk
 
@@ -204,8 +211,7 @@ class MemoryManager:
         today = datetime.date.today().isoformat()
         flat = self._flatten(messages)
 
-        disk = self._load_disk()
-        marks = set((disk.get(META_KEY) or {}).get("archived_hashes") or [])
+        marks = set(self._load_marks())
         fresh = [seg for seg in flat if _msg_hash(seg) not in marks]
         if not fresh:
             print("[memory] 没有尚未归档的上下文, 跳过这次归档")
@@ -267,7 +273,8 @@ class MemoryManager:
         disk = self._load_disk()
         existing = disk.get(date)
         self._store_raw(date, events, flat, existing if isinstance(existing, list) else [])
-        self._commit(date, events, new_hashes)
+        self._commit(date, events)
+        self._save_marks(self._load_marks() + new_hashes)
         return json.dumps({"date": date, "events": events}, ensure_ascii=False)
 
     def recall(self, date: str):
@@ -310,8 +317,7 @@ class MemoryManager:
         return dummy
 
     def _dates(self) -> list:
-        return sorted(d for d in self.memory.keys()
-                      if not str(d).startswith("_") and _DATE_RE.match(str(d)))
+        return sorted(d for d in self.memory.keys() if _DATE_RE.match(str(d)))
 
     def system_prompt_hook(self):
         self.memory = self._load_disk()
