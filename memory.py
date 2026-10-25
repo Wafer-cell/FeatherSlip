@@ -2,6 +2,7 @@ import json
 import os
 import copy
 import re
+import hashlib
 import datetime
 
 import openai
@@ -10,6 +11,8 @@ RAW_DIR = "./raw_memories"
 RAW_SEG_LIMIT = 1200      # 单段原文保留的最长字符数
 RAW_FETCH_LIMIT = 6       # 单条事件最多挂几段原文
 MEMORY_PATH = "./memory.json"
+META_KEY = "_meta"        # 归档游标等元数据, 不参与索引/注入
+MAX_MARKS = 5000          # 已归档消息哈希最多保留多少条
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -23,15 +26,31 @@ def _atomic_dump(path: str, data):
     os.replace(tmp, path)
 
 
+def _msg_hash(seg: dict) -> str:
+    raw = f"{seg.get('role')}\x00{seg.get('content')}"
+    return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()
+
+
 class MemoryManager:
     def __init__(self, client: openai.OpenAI, core_config: dict):
         os.makedirs(RAW_DIR, exist_ok=True)
         if not os.path.exists(MEMORY_PATH):
             _atomic_dump(MEMORY_PATH, {})
-        with open(MEMORY_PATH, "r", encoding="utf-8") as f:
-            self.memory = json.load(f)
         self.client = client
         self.core_config = core_config
+        self.memory = self._load_disk()
+
+    # ---------- 磁盘 ----------
+
+    @staticmethod
+    def _load_disk() -> dict:
+        """始终以磁盘为准: 外部删除/回滚后内存里的旧状态不会把数据写回去"""
+        try:
+            with open(MEMORY_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (json.JSONDecodeError, OSError):
+            return {}
 
     # ---------- 底层 ----------
 
@@ -119,16 +138,26 @@ class MemoryManager:
             raise ValueError("没有任何一条事件同时具备 title 与 sum")
         return date, clean
 
-    def _store_raw(self, date: str, events: list, flat: list) -> None:
+    def _store_raw(self, date: str, events: list, flat: list, existing: list) -> None:
         """把事件引用的原始片段落到 raw_memories/<date>.json, 事件里只留索引"""
         path = os.path.join(RAW_DIR, f"{date}.json")
+        pool = []
         if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
-                pool = json.load(f)
-            if not isinstance(pool, list):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                pool = loaded if isinstance(loaded, list) else []
+            except (json.JSONDecodeError, OSError):
                 pool = []
-        else:
+
+        # 一致性: 已有事件的引用必须都落在池子里, 否则说明 raw 被外部删过,
+        # 此时保留旧事件只会得到一堆坏引用, 直接丢弃它们
+        old_refs = [r for ev in existing if isinstance(ev, dict)
+                    for r in ev.get("raw_ref", []) if isinstance(r, int)]
+        if old_refs and max(old_refs) >= len(pool):
+            print(f"[memory] {date} 的 raw 池与已有引用不一致(引用到 {max(old_refs)}, 池只有 {len(pool)} 段), 丢弃旧事件")
             pool = []
+            existing.clear()
 
         for ev in events:
             picked = []
@@ -147,14 +176,43 @@ class MemoryManager:
 
         _atomic_dump(path, pool)
 
-    def _persist(self):
-        _atomic_dump(MEMORY_PATH, self.memory)
+    def _commit(self, date: str, events: list, new_hashes: list) -> None:
+        """以磁盘为准合并本次产出, 并把已归档消息的哈希记进 _meta"""
+        disk = self._load_disk()
+        existing = disk.get(date)
+        if not isinstance(existing, list):
+            existing = []
+            disk[date] = existing
+        existing.extend(events)
+
+        meta = disk.get(META_KEY)
+        if not isinstance(meta, dict):
+            meta = {}
+        marks = meta.get("archived_hashes")
+        if not isinstance(marks, list):
+            marks = []
+        marks.extend(new_hashes)
+        meta["archived_hashes"] = marks[-MAX_MARKS:]
+        disk[META_KEY] = meta
+
+        _atomic_dump(MEMORY_PATH, disk)
+        self.memory = disk
 
     # ---------- 对外 ----------
 
     def generate(self, messages: list, positive: list = [], negative: list = []):
         today = datetime.date.today().isoformat()
-        flat = self._flatten(messages)   # _flatten 自己会把图片折成 [图片] 并保留文字段
+        flat = self._flatten(messages)
+
+        disk = self._load_disk()
+        marks = set((disk.get(META_KEY) or {}).get("archived_hashes") or [])
+        fresh = [seg for seg in flat if _msg_hash(seg) not in marks]
+        if not fresh:
+            print("[memory] 没有尚未归档的上下文, 跳过这次归档")
+            return None
+        flat = fresh
+        new_hashes = [_msg_hash(seg) for seg in flat]
+
         context_block = "\n".join(
             f"[{i}] {json.dumps(seg, ensure_ascii=False)}" for i, seg in enumerate(flat)
         )
@@ -163,6 +221,7 @@ class MemoryManager:
             "你是这位RP角色的记忆中枢, 你需要将这份上下文列表提取、浓缩成一个JSON对象, 格式如下:"
             "{'date':'YYYY-MM-DD', 'events':[{'title':'事件名', 'sum':'事件摘要', 'raw_idx':[与该事件有关的上下文编号]}]};"
             "raw_idx 填上面上下文列表中方括号里的编号(整数), 只填真正相关的那几条, 一条事件不超过 6 个; "
+            "同一件事只写一条事件, 不要因为分了好几轮就重复记; 最多 10 条, 挑真正值得留下的。"
             "date 用提供给你的当天日期, 不要自己编。"
             "同时会给你两份由RP主模型给出的事件列表, 一份是角色不想记住的事件, 另一份则是想要记住的重要事件, 你可以用于参考 | "
             "关于人称与语气: 请以角色的第一人称视角书写摘要, 保留其主观感受、判断与口吻, 不要将'我'改写成冷冰冰的第三人称档案腔; "
@@ -205,12 +264,14 @@ class MemoryManager:
             print(f"[memory] 归档失败: {last_err}")
             return None
 
-        self._store_raw(date, events, flat)
-        self.memory.setdefault(date, []).extend(events)
-        self._persist()
+        disk = self._load_disk()
+        existing = disk.get(date)
+        self._store_raw(date, events, flat, existing if isinstance(existing, list) else [])
+        self._commit(date, events, new_hashes)
         return json.dumps({"date": date, "events": events}, ensure_ascii=False)
 
     def recall(self, date: str):
+        self.memory = self._load_disk()
         if date not in self.memory:
             return [None]
         events = self.memory[date]
@@ -248,10 +309,16 @@ class MemoryManager:
                     dummy[i]["content"] = "[ - 图片已压缩 - ]"
         return dummy
 
+    def _dates(self) -> list:
+        return sorted(d for d in self.memory.keys()
+                      if not str(d).startswith("_") and _DATE_RE.match(str(d)))
+
     def system_prompt_hook(self):
-        dates = [d for d in self.memory.keys() if _DATE_RE.match(str(d))]
-        temp = max(dates) if dates else "[暂无记忆]"
+        self.memory = self._load_disk()
+        dates = self._dates()
+        temp = dates[-1] if dates else "[暂无记忆]"
         return f" | 当前记忆中枢保留的最后一条记忆的日期索引: {temp} , 建议在用户第一轮对话开始后, 输出回复前先recall一下过去的事情"
 
     def export_index(self):
-        return str(sorted(self.memory.keys()))
+        self.memory = self._load_disk()
+        return str(self._dates())
