@@ -229,9 +229,8 @@ class MemoryManager:
 
         _atomic_dump(path, pool)
 
-    def _commit(self, date: str, events: list) -> None:
-        """以磁盘为准合并本次产出"""
-        disk = self._load_disk()
+    def _commit(self, disk: dict, date: str, events: list) -> None:
+        """把本次产出合进调用方持有的那份 disk 并落盘"""
         existing = disk.get(date)
         if not isinstance(existing, list):
             existing = []
@@ -303,10 +302,13 @@ class MemoryManager:
             print(f"[memory] 归档失败: {last_err}")
             return None
 
+        # 只读一次盘, 后续 _store_raw/_commit 共用同一个对象:
+        # _store_raw 在池子与引用不一致时会清空 existing, 那个清空必须落在将要落盘的
+        # 这份 disk 上, 否则重新 load 出来的副本里旧事件还在, 会和新事件撞索引
         disk = self._load_disk()
         existing = disk.get(date)
         self._store_raw(date, events, flat, existing if isinstance(existing, list) else [])
-        self._commit(date, events)
+        self._commit(disk, date, events)
         self._save_cursor(flat_full)
         return json.dumps({"date": date, "events": events}, ensure_ascii=False)
 
