@@ -32,6 +32,44 @@ def _msg_hash(seg: dict) -> str:
     return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()
 
 
+def _ev_session(ev) -> int:
+    """事件的会话归属; 旧数据(纯字符串或没写 session)一律算 0, 对应无后缀的历史 raw 文件"""
+    if isinstance(ev, dict):
+        s = ev.get("session", 0)
+        if isinstance(s, int) and not isinstance(s, bool):
+            return s
+    return 0
+
+
+def _raw_path(date: str, session: int) -> str:
+    """raw 池的路径; session 0 沿用 {date}.json, 2026-10-25/31 那些历史文件就是这套"""
+    if session <= 0:
+        return os.path.join(RAW_DIR, f"{date}.json")
+    return os.path.join(RAW_DIR, f"{date}_session_{session}.json")
+
+
+def allocate_session() -> int:
+    """给本次启动分配当天的会话编号: 取 metadata.json 里该日已用的最大值 +1 并回写"""
+    today = datetime.date.today().isoformat()
+    try:
+        with open(META_DATA, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+        if not isinstance(meta, dict):
+            meta = {}
+    except (json.JSONDecodeError, OSError):
+        meta = {}
+    sessions = meta.get("sessions")
+    if not isinstance(sessions, dict):
+        sessions = {}
+        meta["sessions"] = sessions
+    last = sessions.get(today, -1)
+    if isinstance(last, bool) or not isinstance(last, int):
+        last = -1
+    sessions[today] = last + 1
+    _atomic_dump(META_DATA, meta)
+    return sessions[today]
+
+
 class MemoryManager:
     def __init__(self, client: openai.OpenAI, core_config: dict, session: int):
         os.makedirs(RAW_DIR, exist_ok=True)
@@ -206,7 +244,7 @@ class MemoryManager:
 
     def _store_raw(self, date: str, events: list, flat: list, existing: list) -> None:
         """把事件引用的原始片段落到 raw_memories/<date>.json, 事件里只留索引"""
-        path = os.path.join(RAW_DIR, f"{date}_session_{self.session}.json")
+        path = _raw_path(date, self.session)
         pool = []
         if os.path.exists(path):
             try:
@@ -218,12 +256,15 @@ class MemoryManager:
 
         # 一致性: 已有事件的引用必须都落在池子里, 否则说明 raw 被外部删过,
         # 此时保留旧事件只会得到一堆坏引用, 直接丢弃它们
-        old_refs = [r for ev in existing if isinstance(ev, dict)
+        # 只校验本会话的事件: 别的会话挂在别的池里, 编号空间互不相干,
+        # 拿全天的引用去比对本会话的池长度只会把别的会话误杀
+        old_refs = [r for ev in existing if _ev_session(ev) == self.session
                     for r in ev.get("raw_ref", []) if isinstance(r, int)]
         if old_refs and max(old_refs) >= len(pool):
-            print(f"[memory] {date} 的 raw 池与已有引用不一致(引用到 {max(old_refs)}, 池只有 {len(pool)} 段), 丢弃旧事件")
+            print(f"[memory] {date} 会话 {self.session} 的 raw 池与引用不一致"
+                  f"(引用到 {max(old_refs)}, 池只有 {len(pool)} 段), 丢弃本会话旧事件")
             pool = []
-            existing.clear()
+            existing[:] = [ev for ev in existing if _ev_session(ev) != self.session]
 
         for ev in events:
             picked = []
@@ -248,6 +289,9 @@ class MemoryManager:
         if not isinstance(existing, list):
             existing = []
             disk[date] = existing
+        for ev in events:      # 落盘时标记归属, recall 靠它找到对应的 raw 池
+            if isinstance(ev, dict):
+                ev["session"] = self.session
         existing.extend(events)
         _atomic_dump(MEMORY_PATH, disk)
         self.memory = disk
@@ -325,12 +369,17 @@ class MemoryManager:
         self._save_cursor(flat_full)
         return json.dumps({"date": date, "events": events}, ensure_ascii=False)
 
-    def recall(self, date: str):
+    def recall(self, date: str, session: int = 0):
         self.memory = self._load_disk()
         if date not in self.memory:
             return [None]
-        events = self.memory[date]
-        path = os.path.join(RAW_DIR, f"{date}.json")
+        all_events = self.memory[date]
+        if not isinstance(all_events, list):
+            return [None]
+        events = [ev for ev in all_events if _ev_session(ev) == session]
+        if not events:
+            return [None]
+        path = _raw_path(date, session)
         pool = []
         if os.path.exists(path):
             try:
@@ -374,5 +423,11 @@ class MemoryManager:
         return f" | 当前记忆中枢保留的最后一条记忆的日期索引: {temp} , 建议在用户第一轮对话开始后, 输出回复前先recall一下过去的事情"
 
     def export_index(self):
+        """日期 -> 该日已存在的会话编号, 供 recall 时选对池"""
         self.memory = self._load_disk()
-        return str(self._dates())
+        out = {}
+        for d in self._dates():
+            evs = self.memory.get(d)
+            if isinstance(evs, list):
+                out[d] = sorted({_ev_session(ev) for ev in evs})
+        return str(out)
