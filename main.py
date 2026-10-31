@@ -58,7 +58,7 @@ else:
 
 client = openai.OpenAI(api_key=con_core["key"], base_url=con_core["url"])
 
-memorizer = memory.MemoryManager(client,con_core,memory.allocate_session())
+memorizer = memory.MemoryManager(client,con_core,0)   # 会话编号在 main() 里按启动方式决定
 
 system_prompt = "RP提示词(如空则请忽略):" + con_optional["rp_prompt"] + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | 能不用emoji尽量别用, 可能会导致Terminal渲染错误 {memorizer.system_prompt_hook()} | " 
 
@@ -932,10 +932,17 @@ def main():
     praser = argparse.ArgumentParser(description="FeatherSlip CLI - Experimental RP Agent - v1.2.0")
     praser.add_argument("--Naloxone",action="store",help="要给这只Agent注射的纳洛酮路径")
     praser.add_argument("--Naloxone_legency",action="store",help="旧版本纳洛酮解析器, 适用于解析失败时使用")
-    praser.add_argument("--session",type=int,default=None,help="指定本次会话编号(默认按 metadata.json 当日自增)")
+    praser.add_argument("--session",type=int,default=None,help="指定本次会话编号(默认新开一轮时当日自增, 纳洛酮恢复时沿用上一轮)")
     args = praser.parse_args()
     if args.session is not None:
         memorizer.session = args.session
+    elif args.Naloxone or args.Naloxone_legency:
+        # 恢复: 上下文是崩溃那轮的, 归档必须落回同一个池
+        memorizer.session = memory.resume_session()
+        root.info(f"纳洛酮恢复模式, 沿用会话编号 {memorizer.session}")
+    else:
+        memorizer.session = memory.allocate_session()
+        root.info(f"新会话, 分配编号 {memorizer.session}")
     if args.Naloxone:
         messages = []
         if os.path.exists(args.Naloxone):

@@ -48,16 +48,20 @@ def _raw_path(date: str, session: int) -> str:
     return os.path.join(RAW_DIR, f"{date}_session_{session}.json")
 
 
-def allocate_session() -> int:
-    """给本次启动分配当天的会话编号: 取 metadata.json 里该日已用的最大值 +1 并回写"""
-    today = datetime.date.today().isoformat()
+def _load_meta_file() -> dict:
+    """读 metadata.json; 损坏或缺失一律当空字典"""
     try:
         with open(META_DATA, "r", encoding="utf-8") as f:
             meta = json.load(f)
-        if not isinstance(meta, dict):
-            meta = {}
+        return meta if isinstance(meta, dict) else {}
     except (json.JSONDecodeError, OSError):
-        meta = {}
+        return {}
+
+
+def allocate_session() -> int:
+    """新开一轮: 取当日已用最大值 +1 并回写, 同时把 current 记成本次编号"""
+    today = datetime.date.today().isoformat()
+    meta = _load_meta_file()
     sessions = meta.get("sessions")
     if not isinstance(sessions, dict):
         sessions = {}
@@ -66,8 +70,27 @@ def allocate_session() -> int:
     if isinstance(last, bool) or not isinstance(last, int):
         last = -1
     sessions[today] = last + 1
+    meta["current"] = sessions[today]
     _atomic_dump(META_DATA, meta)
     return sessions[today]
+
+
+def resume_session() -> int:
+    """纳洛酮恢复: 沿用崩溃那轮的会话编号, 不递增也不写盘。
+    新开的号会落在新的 raw 池里, 而恢复出来的上下文属于崩溃那轮的事件,
+    两者混在一起就是又一份割裂的归档"""
+    meta = _load_meta_file()
+    cur = meta.get("current")
+    if isinstance(cur, bool) or not isinstance(cur, int) or cur < 0:
+        # 兼容只有 sessions 没有 current 的旧 metadata: 退化成当日最大编号
+        sessions = meta.get("sessions")
+        today = datetime.date.today().isoformat()
+        if isinstance(sessions, dict):
+            last = sessions.get(today)
+            if isinstance(last, int) and not isinstance(last, bool) and last >= 0:
+                return last
+        return 0
+    return cur
 
 
 class MemoryManager:
