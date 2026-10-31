@@ -302,6 +302,10 @@ TOOLS = [
                     "date":{
                         "type":"string",
                         "description":"要进行回忆的日期(格式如:yyyy-mm-dd)"
+                    },
+                    "session":{
+                        "type":"number",
+                        "description":"同一日内可能存在多轮会话, 在此处指定会话编号"
                     }
                 },
             }

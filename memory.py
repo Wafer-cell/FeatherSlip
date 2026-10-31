@@ -13,6 +13,7 @@ RAW_FETCH_LIMIT = 6       # 单条事件最多挂几段原文
 MEMORY_PATH = "./memory.json"
 CURSOR_PATH = "./memory_cursor.json"   # 归档游标: 上次归档到第几条 + 尾部哈希用于对齐
 CURSOR_TAIL = 16          # 存最近多少条的哈希做对齐校验
+META_DATA = "./metadata.json" #存放一些元数据的地方
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -32,13 +33,15 @@ def _msg_hash(seg: dict) -> str:
 
 
 class MemoryManager:
-    def __init__(self, client: openai.OpenAI, core_config: dict):
+    def __init__(self, client: openai.OpenAI, core_config: dict, session: int):
         os.makedirs(RAW_DIR, exist_ok=True)
         if not os.path.exists(MEMORY_PATH):
             _atomic_dump(MEMORY_PATH, {})
         self.client = client
         self.core_config = core_config
         self.memory = self._load_disk()
+        self.metadata = self._load_meta()
+        self.session = session
 
     # ---------- 磁盘 ----------
 
@@ -47,6 +50,16 @@ class MemoryManager:
         """始终以磁盘为准: 外部删除/回滚后内存里的旧状态不会把数据写回去"""
         try:
             with open(MEMORY_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (json.JSONDecodeError, OSError):
+            return {}
+
+    @staticmethod
+    def _load_meta() -> dict:
+        """从磁盘加载元数据"""
+        try:
+            with open(META_DATA, "r", encoding="utf-8") as f:
                 data = json.load(f)
             return data if isinstance(data, dict) else {}
         except (json.JSONDecodeError, OSError):
@@ -193,7 +206,7 @@ class MemoryManager:
 
     def _store_raw(self, date: str, events: list, flat: list, existing: list) -> None:
         """把事件引用的原始片段落到 raw_memories/<date>.json, 事件里只留索引"""
-        path = os.path.join(RAW_DIR, f"{date}.json")
+        path = os.path.join(RAW_DIR, f"{date}_session_{self.session}.json")
         pool = []
         if os.path.exists(path):
             try:
