@@ -19,6 +19,31 @@ TOOLS = [
     {
         "type":"function",
         "function":{
+            "name":"read_image",
+            "description":"读取任意图片文件(png/jpg/jpeg/webp/bmp/gif等), 自动缩放后作为图片送入上下文。用于看图、读截图里的文字、检查美术素材",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "file_path":{
+                        "type":"string",
+                        "description":"指向该图片文件的绝对路径"
+                    },
+                    "note":{
+                        "type":"string",
+                        "description":"给这张图的一句提示, 例如: 这是报错截图, 重点看最后一行。图片本身没有上下文, 一句提示能省下好几轮来回"
+                    },
+                    "max_side":{
+                        "type":"integer",
+                        "description":"长边缩放上限, 默认1568, 范围256~4096。要读极小的文字可以调大"
+                    }
+                },
+                "required":["file_path"]
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
             "name":"write_file",
             "description":"向指定路径的文件内写入纯文本内容, 不支持docx/xlsx等特殊格式文件",
             "parameters":{

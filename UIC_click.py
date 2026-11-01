@@ -1,7 +1,11 @@
-from PIL import Image, ImageDraw, ImageGrab, ImageFont
+from PIL import Image, ImageDraw, ImageGrab, ImageFont, ImageOps
 import PIL
 import time
 import base64
+import io
+import os
+
+PNG_SIZE_LIMIT = 4 * 1024 * 1024
 
 def draw_grid(region_img, rows=4, cols=4):
     img = region_img.copy()
@@ -100,6 +104,60 @@ def generate_image_message(img):
     with open("./image.png","rb") as f:
         base64_data = base64.b64encode(f.read()).decode("utf-8")
     return {"role":"user","content":[{"type":"text","text":"[tools_user_respond]tool - UI自动化数据返回:"},{"type":"image_url","image_url": {"url": f"data:image/png;base64,{base64_data}"}}]}
+
+
+def encode_image_file(path, max_side=1568, prefer_png=True):
+    # 读取图片文件, 缩放后编码成 data URL; 返回 (data_url, info, err)
+    if not os.path.exists(path):
+        return None, '', f'路径不存在: {path}'
+    if os.path.isdir(path):
+        return None, '', f'{path} 是目录, 不是图片文件'
+    try:
+        with Image.open(path) as raw:
+            src_fmt = raw.format or 'UNKNOWN'
+            w0, h0 = raw.size
+            img = ImageOps.exif_transpose(raw)
+            img.load()
+    except Exception as e:
+        return None, '', f'无法作为图片打开({type(e).__name__}): {e}'
+
+    # 统一成 RGB: CMYK/YCbCr 直接存 PNG 会失败, P 模式带透明会丢 alpha
+    if img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info):
+        img = img.convert('RGBA')
+        bg = Image.new('RGB', img.size, (255, 255, 255))
+        bg.paste(img, mask=img.split()[-1])
+        img = bg
+    elif img.mode != 'RGB':
+        img = img.convert('RGB')
+
+    w1, h1 = img.size
+    scale = min(1.0, float(max_side) / max(w1, h1))
+    if scale < 1.0:
+        img = img.resize((max(1, int(w1 * scale)), max(1, int(h1 * scale))), Image.LANCZOS)
+    w2, h2 = img.size
+
+    buf = io.BytesIO()
+    mime = 'image/png'
+    out_fmt = 'PNG'
+    if prefer_png:
+        img.save(buf, format='PNG', optimize=True)
+        if len(buf.getvalue()) > PNG_SIZE_LIMIT:
+            buf = io.BytesIO()
+            img.save(buf, format='JPEG', quality=92, optimize=True)
+            mime = 'image/jpeg'
+            out_fmt = 'JPEG(超PNG上限已降级)'
+    else:
+        img.save(buf, format='JPEG', quality=92, optimize=True)
+        mime = 'image/jpeg'
+        out_fmt = 'JPEG'
+
+    data = buf.getvalue()
+    url = 'data:' + mime + ';base64,' + base64.b64encode(data).decode('ascii')
+    info = f'原图 {w0}x{h0} {src_fmt} | 送出 {w2}x{h2} {out_fmt} {len(data) / 1024:.0f}KB'
+    if scale < 1.0:
+        info += f' | 已按长边 {max_side} 缩放'
+    return url, info, ''
+
 
 if __name__ == "__main__":
     debug_entrance()

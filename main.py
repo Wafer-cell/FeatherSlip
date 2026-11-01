@@ -585,6 +585,24 @@ def read_file(collect,messages:list):
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content":content})
     return messages
 
+def read_image_process(collect,messages:list):
+    params = json.loads(collect["params"])
+    path = params["file_path"]
+    note = params.get("note") or ""
+    try:
+        max_side = int(params.get("max_side") or 1568)
+    except (TypeError, ValueError):
+        max_side = 1568
+    max_side = max(256, min(max_side, 4096))
+    url, info, err = UIC_click.encode_image_file(path, max_side)
+    if url is None:
+        messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"图片读取失败: {err}"})
+        return messages
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"图片已加载: {path} | {info}"})
+    text = "[tools_user_respond]" + (note or "tool - 图片数据返回:")
+    messages.append({"role": "user", "content": [{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": url}}]})
+    return messages
+
 def write_file(collect,messages:list):
     path = json.loads(collect["params"])["file_path"]
     content = json.loads(collect["params"])["content"]
@@ -809,6 +827,8 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         messages = keyboard_input_process(collect,messages)
     elif collect["name"] == "write_file":
         messages = write_file(collect,messages)
+    elif collect["name"] == "read_image":
+        messages = read_image_process(collect,messages)
     elif collect["name"] == "read_file":
         messages = read_file(collect,messages)
     elif collect["name"] == "scroll":
