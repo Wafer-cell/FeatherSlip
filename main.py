@@ -39,7 +39,7 @@ root.addHandler(fh)
 renderer = console.Renderer()
 root.info("正在加载分词器")
 tokenizer = tiktoken.get_encoding("o200k_base")
-root.debug(f"当前总tool数: {len(tool_defs.TOOLS)}")
+root.setLevel(logging.INFO)
 SHELL_WORKER_PORT = 10721
 SHELL_WORKER_URL = f"http://127.0.0.1:{SHELL_WORKER_PORT}"
 
@@ -998,6 +998,7 @@ def main():
             for line in ast.literal_eval(base64.b64decode(data).decode("utf-8")):
                 messages.append(line)
         messages.append({"role":"user","content":"[Content Restore]*上下文已从dump文件恢复*"})
+    root.debug(f"当前总tool数: {len(tool_defs.TOOLS)}")
     os.system("cls")
     print(_useless_but_nice_splash())
     print("FeatherSlip CLI\n\n======================\n")
