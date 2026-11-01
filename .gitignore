@@ -1,8 +1,6 @@
 FSEnv
 __pycache__
 .vscode
-project_archive
-prompt_ver
 config.yaml
 crop.png
 dotted.png
@@ -12,15 +10,12 @@ grid.png
 log.log
 Naloxone.drug
 memory.json
+memory_cursor.json
 engram.json
 strange_memories
 ptc.py
-shmup
+games
 backups
 raw_memories
-memory.json.bak-*
-memory_cursor.json
-memory_cursor.json.bak-*
-memory_marks.json.bak-*
 plans
 metadata.json
