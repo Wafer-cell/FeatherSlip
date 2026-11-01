@@ -966,7 +966,7 @@ def main():
     praser.add_argument("--Naloxone",action="store",help="要给这只Agent注射的纳洛酮路径")
     praser.add_argument("--Naloxone_legency",action="store",help="旧版本纳洛酮解析器, 适用于解析失败时使用")
     praser.add_argument("--session",type=int,default=None,help="指定本次会话编号(默认新开一轮时当日自增, 纳洛酮恢复时沿用上一轮)")
-    praser.add_argument("--debug",help="启用调试模式")
+    praser.add_argument("--debug",action="store_true",help="启用调试模式")
     args = praser.parse_args()
     root.info(_useless_but_nice_splash())
     root.info("FeatherSlip CLI - Log")
@@ -978,7 +978,7 @@ def main():
     else:
         memorizer.session = memory.allocate_session()
         root.info(f"新会话, 分配编号 {memorizer.session}")
-    if args.debug is not None:
+    if args.debug:
         root.setLevel(logging.DEBUG)
     else:
         root.setLevel(logging.INFO)
