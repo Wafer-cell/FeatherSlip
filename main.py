@@ -975,12 +975,13 @@ def main():
     elif args.Naloxone or args.Naloxone_legency:
         memorizer.session = memory.resume_session()
         root.info(f"纳洛酮恢复模式, 沿用会话编号 {memorizer.session}")
-    elif args.debug is not None:
+    else:
+        memorizer.session = memory.allocate_session()
+        root.info(f"新会话, 分配编号 {memorizer.session}")
+    if args.debug is not None:
         root.setLevel(logging.DEBUG)
     else:
         root.setLevel(logging.INFO)
-        memorizer.session = memory.allocate_session()
-        root.info(f"新会话, 分配编号 {memorizer.session}")
     if args.Naloxone:
         messages = []
         if os.path.exists(args.Naloxone):
