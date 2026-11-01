@@ -35,7 +35,6 @@ root = logging.getLogger()
 root.handlers.clear()
 fh = logging.FileHandler('./log.log', encoding='utf-8', mode="w")
 fh.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s', datefmt='%H:%M:%S'))
-root.setLevel(logging.INFO)
 root.addHandler(fh)
 renderer = console.Renderer()
 root.info("正在加载分词器")
@@ -284,7 +283,7 @@ def ptc_handle(collect,messages:list):
             proc.returncode = -1
         result = (proc.returncode, out, err)
 
-    content = f"returncode: {result[0]} | stdout: {_clip_ptc_output(result[1])} | stderr: {_clip_ptc_output(result[2])}"
+    content = f"[ptc] | returncode: {result[0]} | stdout: {_clip_ptc_output(result[1])} | stderr: {_clip_ptc_output(result[2])}"
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
     return messages
 
@@ -703,6 +702,20 @@ def context_manage(messages:list, expire_window:int = 10):
             if isinstance(messages[i]["content"],str) and messages[i]["content"].startswith("[web_module]"):
                 if len(messages) - 1 - i > expire_window:
                     messages[i]["content"] = "[ - 内容已过期 - ]"
+            if isinstance(messages[i]["content"],str) and messages[i]["content"].startswith("[ptc]"):
+                if len(messages) - 1 - i > expire_window:
+                    messages[i]["content"] = "[ - PTC反馈已过期 - ]"
+        if messages[i]["role"] == "assistant":
+            if messages[i].get("tool_calls"):
+                data = messages[i].get("tool_calls")[0]
+                if data["function"]["name"] == "ptc":
+                    if len(messages) - 1 - i > expire_window:
+                        json_data = json.loads(data["function"]["arguments"])
+                        json_data["code"] = "[ - ptc代码已被清理 - ]"
+                        compressed_args = json.dumps(json_data)
+                        data["function"]["arguments"] = compressed_args
+
+
 
 def send():
     res = client.chat.completions.create(
@@ -929,18 +942,23 @@ def shell_worker_shutdown():
 
 def main():
     global messages, pending, pos_data
-    praser = argparse.ArgumentParser(description="FeatherSlip CLI - Experimental RP Agent - v1.2.0")
+    praser = argparse.ArgumentParser(description="FeatherSlip CLI - Experimental RP Agent - v1.3.0")
     praser.add_argument("--Naloxone",action="store",help="要给这只Agent注射的纳洛酮路径")
     praser.add_argument("--Naloxone_legency",action="store",help="旧版本纳洛酮解析器, 适用于解析失败时使用")
     praser.add_argument("--session",type=int,default=None,help="指定本次会话编号(默认新开一轮时当日自增, 纳洛酮恢复时沿用上一轮)")
+    praser.add_argument("--debug",help="启用调试模式")
     args = praser.parse_args()
+    root.info(_useless_but_nice_splash())
+    root.info("FeatherSlip CLI - Log")
     if args.session is not None:
         memorizer.session = args.session
     elif args.Naloxone or args.Naloxone_legency:
-        # 恢复: 上下文是崩溃那轮的, 归档必须落回同一个池
         memorizer.session = memory.resume_session()
         root.info(f"纳洛酮恢复模式, 沿用会话编号 {memorizer.session}")
+    elif args.debug is not None:
+        root.setLevel(logging.DEBUG)
     else:
+        root.setLevel(logging.INFO)
         memorizer.session = memory.allocate_session()
         root.info(f"新会话, 分配编号 {memorizer.session}")
     if args.Naloxone:
@@ -962,8 +980,6 @@ def main():
     os.system("cls")
     print(_useless_but_nice_splash())
     print("FeatherSlip CLI\n\n======================\n")
-    root.info(_useless_but_nice_splash())
-    root.info("FeatherSlip CLI - Log")
     shell_worker_handler()
     proc_thread = threading.Thread(target=process,daemon=True)
     proc_thread.start()
@@ -999,6 +1015,7 @@ def main():
 
             result = False
             for collect in pending:
+                root.debug(f"collect: {collect}")
                 if utils.pause.is_set():
                     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"工具执行异常: 用户终止后端运行"})
                     messages.append({"role":"user","content":"[Notification]: 用户已请求停止tool calling循环, 请立即终止当前工作"})
