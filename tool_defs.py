@@ -30,7 +30,7 @@ TOOLS = [
                     },
                     "note":{
                         "type":"string",
-                        "description":"给这张图的一句提示, 例如: 这是报错截图, 重点看最后一行。图片本身没有上下文, 一句提示能省下好几轮来回"
+                        "description":"给这张图的一句提示, 例如: 这是报错截图, 重点看最后一行。"
                     },
                     "max_side":{
                         "type":"integer",
@@ -181,7 +181,7 @@ TOOLS = [
         "type":"function",
         "function":{
             "name":"scroll",
-            "description":"向上或向下滚动若干单位",
+            "description":"向上或向下滚动若干单位(建议大于100, 否则可能不明显)",
             "parameters":{
                 "type":"object",
                 "properties":{
