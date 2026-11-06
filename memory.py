@@ -9,7 +9,9 @@ import openai
 
 RAW_DIR = "./raw_memories"
 RAW_SEG_LIMIT = 1200      # 单段原文保留的最长字符数
-RAW_FETCH_LIMIT = 6       # 单条事件最多挂几段原文
+RAW_TOOL_SEG_LIMIT = 2000 # 工具返回段留得更长一些, 报错和结论往往在末尾
+RAW_FETCH_LIMIT = 6       # 单条事件最多挂几段正文原文
+RAW_TOOL_LIMIT = 12       # 单条事件最多挂几段工具执行记录(调用/返回/附件), 额度独立于正文
 MEMORY_PATH = "./memory.json"
 CURSOR_PATH = "./memory_cursor.json"   # 归档游标: 上次归档到第几条 + 尾部哈希用于对齐
 CURSOR_TAIL = 16          # 存最近多少条的哈希做对齐校验
@@ -188,12 +190,17 @@ class MemoryManager:
 
     @staticmethod
     def _flatten(messages: list) -> list:
-        """把上下文压成 [{role, content}] 的扁平列表, 索引即 raw_idx 的坐标"""
+        """把上下文压成 [{role, content}] 的扁平列表, 索引即 raw_idx 的坐标。
+
+        除 role/content 外还可能带下划线开头的内部标记(_kind/_tags), 只用来判断
+        "这一段属于哪次工具执行", 不参与 _msg_hash, 也不会进 context_block。
+        """
         flat = []
         for msg in messages:
             role = msg.get("role")
             content = msg.get("content")
-            if isinstance(content, list):
+            is_image = isinstance(content, list)
+            if is_image:
                 parts = []
                 for part in content:
                     if isinstance(part, dict) and isinstance(part.get("text"), str):
@@ -202,6 +209,7 @@ class MemoryManager:
                         parts.append("[图片]")
                 content = "\n".join(parts)
             content = content or ""
+            tags = []
             for tc in (msg.get("tool_calls") or []):
                 fn = tc.get("function") or {}
                 name = fn.get("name") or "tool"
@@ -210,10 +218,42 @@ class MemoryManager:
                 # 否则扁平化后是同一串字符: raw_idx 指不准, 游标 tail 也会出现重复哈希
                 tag = str(tc.get("id") or "")[-8:] or _msg_hash({"role": "call", "content": name + args})[:8]
                 content = (content + f"\n[调用工具: {name}#{tag}]").strip()
+                tags.append(tag)
             if not str(content).strip():
                 continue
-            flat.append({"role": role or "unknown", "content": str(content)})
+            seg = {"role": role or "unknown", "content": str(content)}
+            if tags:
+                seg["_kind"] = "call"
+                seg["_tags"] = tags
+            elif role == "tool":
+                tag = str(msg.get("tool_call_id") or "")[-8:]
+                seg["_kind"] = "result"
+                if tag:
+                    seg["_tags"] = [tag]
+            elif is_image:
+                seg["_kind"] = "attachment"
+            flat.append(seg)
         return flat
+
+    @staticmethod
+    def _tool_pairs(flat: list) -> dict:
+        """tag -> {'call': idx, 'result': idx, 'attachment': idx}
+
+        配对靠 assistant 的 tool_call.id 与 tool 消息的 tool_call_id, 两边都取末 8 位;
+        图片附件本身没有 id, 只认紧跟在某次工具返回之后的那一段。
+        """
+        pairs = {}
+        for i, seg in enumerate(flat):
+            if seg.get("_kind") in ("call", "result"):
+                for tag in seg.get("_tags") or []:
+                    pairs.setdefault(tag, {}).setdefault(seg["_kind"], i)
+        for slot in pairs.values():
+            if "result" not in slot:
+                continue
+            nxt = slot["result"] + 1
+            if nxt < len(flat) and flat[nxt].get("_kind") == "attachment":
+                slot.setdefault("attachment", nxt)
+        return pairs
 
     @staticmethod
     def _norm_idx(raw_idx) -> list:
@@ -289,14 +329,48 @@ class MemoryManager:
             pool = []
             existing[:] = [ev for ev in existing if _ev_session(ev) != self.session]
 
+        pairs = self._tool_pairs(flat)
         for ev in events:
+            body_idx, extra_idx, tags = [], [], []
+            for i in ev.get("raw_idx", []):
+                if not (0 <= i < len(flat)):
+                    continue
+                kind = flat[i].get("_kind")
+                seg_tags = flat[i].get("_tags") or []
+                if kind in ("call", "result") and seg_tags:
+                    for tag in seg_tags:
+                        if tag not in tags:
+                            tags.append(tag)
+                elif kind == "attachment":
+                    extra_idx.append(i)
+                else:
+                    # 没有 id 可配对的旧式工具段(或普通对话), 按正文算, 不能被丢掉
+                    body_idx.append(i)
+
+            # 只要引用了一次工具执行的任意一半, 就把整次执行补齐:
+            # 调用痕迹 + 返回内容 + 紧随其后的图片附件
+            chain = []
+            for tag in tags:
+                slot = pairs.get(tag) or {}
+                for key in ("call", "result", "attachment"):
+                    if key in slot:
+                        chain.append(slot[key])
+
+            picked_idx = []
+            for i in body_idx[:RAW_FETCH_LIMIT]:
+                if i not in picked_idx:
+                    picked_idx.append(i)
+            for i in sorted(set(chain) | set(extra_idx))[:RAW_TOOL_LIMIT]:
+                if i not in picked_idx:
+                    picked_idx.append(i)
+
             picked = []
-            for i in ev.get("raw_idx", [])[:RAW_FETCH_LIMIT]:
-                if 0 <= i < len(flat):
-                    seg = dict(flat[i])
-                    if len(seg["content"]) > RAW_SEG_LIMIT:
-                        seg["content"] = seg["content"][:RAW_SEG_LIMIT] + " ...[已截断]"
-                    picked.append(seg)
+            for i in picked_idx:
+                seg = {k: v for k, v in flat[i].items() if not k.startswith("_")}
+                limit = RAW_TOOL_SEG_LIMIT if flat[i].get("_kind") in ("result", "attachment") else RAW_SEG_LIMIT
+                if len(seg["content"]) > limit:
+                    seg["content"] = seg["content"][:limit] + " ...[已截断]"
+                picked.append(seg)
             if not picked:            # 模型没给索引时退化成用摘要本身占位
                 picked.append({"role": "system", "content": f"[无原文片段] {ev['title']}"})
             base = len(pool)
@@ -331,7 +405,8 @@ class MemoryManager:
             return None
 
         context_block = "\n".join(
-            f"[{i}] {json.dumps(seg, ensure_ascii=False)}" for i, seg in enumerate(flat)
+            f"[{i}] {json.dumps({k: v for k, v in seg.items() if not k.startswith('_')}, ensure_ascii=False)}"
+            for i, seg in enumerate(flat)
         )
 
         sys_prompt = (
@@ -343,7 +418,9 @@ class MemoryManager:
             "同时会给你两份由RP主模型给出的事件列表, 一份是角色不想记住的事件, 另一份则是想要记住的重要事件, 你可以用于参考 | "
             "关于人称与语气: 请以角色的第一人称视角书写摘要, 保留其主观感受、判断与口吻, 不要将'我'改写成冷冰冰的第三人称档案腔; "
             "你是ta的记忆中枢, 而不是外部观察者 | "
-            "关于工具调用记录: 上下文里形如「[调用工具: xxx]」的条目只是调用痕迹, 不含内容, 不要为它们单独写事件, 也不需要把它们填进 raw_idx, 除非该事件的摘要确实需要引用它 | "
+            "关于工具调用记录: 上下文里形如「[调用工具: 工具名#tag]」的条目和紧随其后的 tool 返回是同一次执行的两半, 不要为单独一条调用痕迹写事件; "
+            "但只要你写的事件摘要里声称执行过操作(打开、截图、点击、输入、运行、读写文件、联网查询等), 该事件的 raw_idx 就必须把这半次的调用条目和它的返回条目一起填进去, "
+            "不得只填一半, 也不得以「只是痕迹」为由省略。程序会按 tag 自动补齐, 你漏填一半也不会丢证据, 但漏填整次执行就回收不到了 | "
             "关于格式: 你必须输出合法JSON, 摘要正文里请勿直接使用英文双引号, 如需引用请改用中文引号「」 | "
             "注意: 你的输出将被直接拼接入新的上下文，请不要输出非摘要以外的任何内容 | "
             "附: 角色是一只带有傲娇属性的猫娘, 在提取记忆时可适当保留其语言特色 |"
