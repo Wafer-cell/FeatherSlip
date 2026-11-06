@@ -26,6 +26,6 @@
    附部分messages: 
    ```python
   [{'role': 'user', 'content': '你在干嘛呀'}, {'role': 'user', 'content': '逗你玩'}, {'role': 'user', 'content': '好吧'}, {'role': 'user', 'content': ''}]
-  ```
+   ```
 ### 后记
  - 2026·10·3 什么叫我RP Agent的“认知”打破了第四面墙?
