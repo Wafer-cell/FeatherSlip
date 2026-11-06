@@ -445,12 +445,65 @@ class MemoryManager:
         temp = dates[-1] if dates else "[暂无记忆]"
         return f" | 当前记忆中枢保留的最后一条记忆的日期索引: {temp} , 建议在用户第一轮对话开始后, 输出回复前先recall一下过去的事情"
 
+    INDEX_TITLES_PER_DAY = 15     # 索引里每天最多展开多少条事件标题
+    INDEX_BUDGET = 2000           # 展开部分的字符预算; 超预算的日期退化成一行「未展开」
+    INDEX_BRIEF_DAYS = 20         # 折叠日期最多列几行, 再往前的合并成一行汇总
+
     def export_index(self):
-        """日期 -> 该日已存在的会话编号, 供 recall 时选对池"""
+        """日期 -> 会话编号 + 事件标题, 供 recall 时判断该翻哪一天。
+
+        标题从最近一天往前展开, 累计字符超过 INDEX_BUDGET 之后, 更早的日期只留
+        「日期 s[...] N条, 未展开」; 折叠行超过 INDEX_BRIEF_DAYS 天的部分再压成一行汇总。
+        设这三道闸是因为索引会作为工具结果留在上下文里, context_manage 的窗口内
+        每轮都会重发它, 而条数与天数相乘增长很快: 每天 15 条约 345 字符, 一年就是
+        十二万字符, 光目录就能把整轮预算吃掉。
+        """
         self.memory = self._load_disk()
-        out = {}
-        for d in self._dates():
-            evs = self.memory.get(d)
-            if isinstance(evs, list):
-                out[d] = sorted({_ev_session(ev) for ev in evs})
-        return str(out)
+        head, fold = [], []          # fold 里每项是 (成行的文本, 该日条数)
+        used, overflow = 0, False
+        for d in reversed(self._dates()):
+            raw = self.memory.get(d)
+            evs = raw if isinstance(raw, list) else []
+            sessions = sorted({_ev_session(ev) for ev in evs})
+            tag = "s" + str(sessions).replace(" ", "")
+            if not evs:
+                line = f"{d} 无事件"
+                if overflow:
+                    fold.append((line, 0))
+                else:
+                    used += len(line) + 1
+                    head.append(line)
+                continue
+
+            titles = []
+            for ev in evs[:self.INDEX_TITLES_PER_DAY]:
+                if isinstance(ev, dict):
+                    t = str(ev.get("title") or "").strip()
+                else:                      # 兼容旧版纯字符串归档, 没有 title 字段
+                    t = str(ev).strip()[:30]
+                if t:
+                    titles.append(t)
+            if len(evs) > self.INDEX_TITLES_PER_DAY:
+                titles.append(f"后略{len(evs) - self.INDEX_TITLES_PER_DAY}条")
+
+            brief = f"{d} {tag} {len(evs)}条"
+            body = "  " + " | ".join(titles) if titles else ""
+            cost = len(brief) + len(body) + 1
+            if overflow or used + cost > self.INDEX_BUDGET:
+                overflow = True
+                fold.append((f"{brief}, 未展开", len(evs)))
+            else:
+                used += cost
+                head.append(brief + ("\n" + body if body else ""))
+
+        if len(fold) > self.INDEX_BRIEF_DAYS:
+            rest = fold[self.INDEX_BRIEF_DAYS:]
+            head += [t for t, _ in fold[:self.INDEX_BRIEF_DAYS]]
+            head.append(
+                f"更早还有{len(rest)}天({rest[-1][0][:10]} ~ {rest[0][0][:10]})"
+                f"共{sum(n for _, n in rest)}条, 未展开"
+            )
+        else:
+            head += [t for t, _ in fold]
+
+        return "\n".join(head) if head else "记忆库为空"
