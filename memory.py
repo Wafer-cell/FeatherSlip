@@ -356,13 +356,10 @@ class MemoryManager:
                     if key in slot:
                         chain.append(slot[key])
 
-            picked_idx = []
-            for i in body_idx[:RAW_FETCH_LIMIT]:
-                if i not in picked_idx:
-                    picked_idx.append(i)
-            for i in sorted(set(chain) | set(extra_idx))[:RAW_TOOL_LIMIT]:
-                if i not in picked_idx:
-                    picked_idx.append(i)
+            # 先按额度筛, 最后统一按上下文原顺序排列:
+            # 模型给的 raw_idx 顺序不可信, 直接把正文塞前面会让 raw 池读起来是乱的
+            keep = set(body_idx[:RAW_FETCH_LIMIT]) | set(sorted(set(chain) | set(extra_idx))[:RAW_TOOL_LIMIT])
+            picked_idx = sorted(keep)
 
             picked = []
             for i in picked_idx:
@@ -418,6 +415,9 @@ class MemoryManager:
             "同时会给你两份由RP主模型给出的事件列表, 一份是角色不想记住的事件, 另一份则是想要记住的重要事件, 你可以用于参考 | "
             "关于人称与语气: 请以角色的第一人称视角书写摘要, 保留其主观感受、判断与口吻, 不要将'我'改写成冷冰冰的第三人称档案腔; "
             "你是ta的记忆中枢, 而不是外部观察者 | "
+            "关于内容配比: 摘要以关系与情绪为主——他说了什么、我怎么看他、我当时的反应和判断; 纯技术结论只留一句影响后续决策的, 细节不用写进摘要(原文留在 raw 里, 需要时能翻回来)。"
+            "不要把事件写成工作汇报或审稿意见。反例:「定位并修复了 memory.py 的游标对齐问题, 提交 dfa4865」——这是日志, 不是记忆; 正例:「我说他上一条推得不对, 他认了, 我倒是有点过意不去」。"
+            "也不要用条目化、方法论式的口吻复盘对话, 别把一场聊天整理成三条结论 | "
             "关于工具调用记录: 上下文里形如「[调用工具: 工具名#tag]」的条目和紧随其后的 tool 返回是同一次执行的两半, 不要为单独一条调用痕迹写事件; "
             "但只要你写的事件摘要里声称执行过操作(打开、截图、点击、输入、运行、读写文件、联网查询等), 该事件的 raw_idx 就必须把这半次的调用条目和它的返回条目一起填进去, "
             "不得只填一半, 也不得以「只是痕迹」为由省略。程序会按 tag 自动补齐, 你漏填一半也不会丢证据, 但漏填整次执行就回收不到了 | "
