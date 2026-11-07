@@ -388,7 +388,7 @@ TOOLS = [
         "type":"function",
         "function":{
             "name":"get_memory_index",
-            "description":"按日期列出归档目录: 每天最近15条事件标题 + 该日会话编号, 以及更早日期的条数汇总。用于判断哪一天值得 recall(标题比日期更有指向性, 别只靠 system prompt 里那句日期), 也可在 recall 落空后换一天再查。输出约 1-2k 字符, 不随天数增长",
+            "description":"按日期列出归档目录: 每天最近15条事件标题, 一天里有多场会话时按 session 分列(每场至少露一条), 更早的日期只给条数。用于判断哪一天值得 recall(标题比日期更有指向性, 别只靠 system prompt 里那句日期), 也可在 recall 落空后换一天再查。输出约 2-3k 字符, 不随天数增长",
             "parameters":{
                 "type":"object",
                 "properties":{}
