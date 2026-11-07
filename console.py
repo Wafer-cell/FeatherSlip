@@ -14,7 +14,21 @@ RUNNING_MARK = "\u25b8"   # ▸
 DONE_MARK = "\u2713"      # ✓
 FAIL_MARK = "\u00d7"      # ×
 
-
+def simple_renderer(string:str):
+    cols,height = shutil.get_terminal_size()
+    available = cols - 2
+    head = f"╔{"═"*available}╗\n"
+    num = 0
+    for x in string:
+        num += wcwidth(x)
+    if num > available:
+        body = ""
+    else:
+        body = f"║{string + " "*(available - num)}║\n"
+    tail = f"╚{"═"*available}╝\n"
+    result = head + body + tail
+    print(result)
+    
 class Renderer:
     def __init__(self):
         cols, self.height = shutil.get_terminal_size()

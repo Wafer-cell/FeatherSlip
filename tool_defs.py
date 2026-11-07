@@ -130,7 +130,7 @@ TOOLS = [
                 "properties":{
                     "position":{
                         "type":"string",
-                        "pattern": "^[a-z][0-9]$",
+                        "pattern": r"^[a-z]\d{1,2}$",
                         "description":"点击位置圆点的小写字母-数字坐标"
                     },
                     "key_attr":{

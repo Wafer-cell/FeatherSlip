@@ -180,6 +180,9 @@ def backend_high_shell_worker():
 
 def backend_pause():
     while True:
+        if utils.backend_ready.is_set():
+            time.sleep(0.5)
+            continue
         if msvcrt.kbhit():
             char = msvcrt.getch()
             if char == b"/" and not utils.pause.is_set():
@@ -871,6 +874,17 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         utils.pause.clear()
 
     return messages,pos_data
+
+def command_dispatcher(command:str,c,m):
+    def render(command:str):
+        console.simple_renderer(f" · {command} 已执行")
+    com = command.strip("/")
+    if com == "exit":
+        render(com)
+        handle_exit(c,m)
+    else:
+        console.simple_renderer(f" · 未知命令: {command}")
+        
 
 def _useless_but_nice_splash():
     _ = \
