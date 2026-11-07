@@ -530,9 +530,77 @@ class MemoryManager:
         temp = dates[-1] if dates else "[暂无记忆]"
         return f" | 当前记忆中枢保留的最后一条记忆的日期索引: {temp} , 建议在用户第一轮对话开始后, 输出回复前先recall一下过去的事情"
 
-    INDEX_TITLES_PER_DAY = 15     # 索引里每天最多展开多少条事件标题
-    INDEX_BUDGET = 2000           # 展开部分的字符预算; 超预算的日期退化成一行「未展开」
+    INDEX_TITLES_PER_DAY = 15     # 索引里每天最多展开多少条事件标题(多场会话时按场分配)
+    INDEX_BUDGET = 2600           # 展开部分的字符预算; 超预算的日期退化成一行「未展开」
     INDEX_BRIEF_DAYS = 20         # 折叠日期最多列几行, 再往前的合并成一行汇总
+
+    @staticmethod
+    def _index_quota(groups: dict, order: list, quota: int) -> dict:
+        """每场会话各展开几条: 先保证每场露一条, 余下的轮流补。
+
+        不这么分的话, 一天里场次一多, 前面的会话会把配额吃光, 后面的连一条都
+        露不出来(11-06 那天 5 场 36 条, 前 15 条全是 s1 的)。
+        """
+        show = {s: 0 for s in order}
+        for s in reversed(order):          # 离现在最近的会话先拿到第一条
+            if quota <= 0:
+                break
+            if groups[s]:
+                show[s] = 1
+                quota -= 1
+        while quota > 0:
+            progressed = False
+            for s in order:
+                if quota <= 0:
+                    break
+                if show[s] < len(groups[s]):
+                    show[s] += 1
+                    quota -= 1
+                    progressed = True
+            if not progressed:
+                break
+        return show
+
+    @staticmethod
+    def _index_brief(d: str, evs: list) -> str:
+        """形如 「2026-11-06 s[1,2,4,8,9] 36条」, 未展开的日期也用这一行"""
+        sessions = sorted({_ev_session(ev) for ev in evs})
+        return f"{d} s{str(sessions).replace(' ', '')} {len(evs)}条"
+
+    def _index_block(self, d: str, evs: list) -> str:
+        """单日索引块。只有一场会话时仍是「brief + 一行标题」, 多场才按 session 分行"""
+        groups = {}
+        for ev in evs:
+            if isinstance(ev, dict):
+                t = str(ev.get("title") or "").strip()
+            else:                          # 兼容旧版纯字符串归档, 没有 title 字段
+                t = str(ev).strip()[:30]
+            if t:
+                groups.setdefault(_ev_session(ev), []).append(t)
+        brief = self._index_brief(d, evs)
+        if not groups:
+            return brief
+
+        order = sorted(groups)
+        total = sum(len(v) for v in groups.values())
+        show = self._index_quota(groups, order, min(self.INDEX_TITLES_PER_DAY, total))
+
+        if len(order) == 1:                # 一场会话不值得加前缀, 白占字符
+            s = order[0]
+            titles = groups[s][:show[s]]
+            if len(groups[s]) > show[s]:
+                titles.append(f"后略{len(groups[s]) - show[s]}条")
+            return brief + "\n  " + " | ".join(titles)
+
+        lines = [brief]
+        for s in order:
+            titles = groups[s][:show[s]]
+            rest = len(groups[s]) - show[s]
+            seg = f"  s{s}: " + " | ".join(titles)
+            if rest > 0:
+                seg += f" | 后略{rest}条"
+            lines.append(seg)
+        return "\n".join(lines)
 
     def export_index(self):
         """日期 -> 会话编号 + 事件标题, 供 recall 时判断该翻哪一天。
@@ -549,8 +617,6 @@ class MemoryManager:
         for d in reversed(self._dates()):
             raw = self.memory.get(d)
             evs = raw if isinstance(raw, list) else []
-            sessions = sorted({_ev_session(ev) for ev in evs})
-            tag = "s" + str(sessions).replace(" ", "")
             if not evs:
                 line = f"{d} 无事件"
                 if overflow:
@@ -560,26 +626,17 @@ class MemoryManager:
                     head.append(line)
                 continue
 
-            titles = []
-            for ev in evs[:self.INDEX_TITLES_PER_DAY]:
-                if isinstance(ev, dict):
-                    t = str(ev.get("title") or "").strip()
-                else:                      # 兼容旧版纯字符串归档, 没有 title 字段
-                    t = str(ev).strip()[:30]
-                if t:
-                    titles.append(t)
-            if len(evs) > self.INDEX_TITLES_PER_DAY:
-                titles.append(f"后略{len(evs) - self.INDEX_TITLES_PER_DAY}条")
-
-            brief = f"{d} {tag} {len(evs)}条"
-            body = "  " + " | ".join(titles) if titles else ""
-            cost = len(brief) + len(body) + 1
-            if overflow or used + cost > self.INDEX_BUDGET:
+            brief = self._index_brief(d, evs)
+            if overflow:
+                fold.append((f"{brief}, 未展开", len(evs)))
+                continue
+            block = self._index_block(d, evs)
+            if used + len(block) + 1 > self.INDEX_BUDGET:
                 overflow = True
                 fold.append((f"{brief}, 未展开", len(evs)))
             else:
-                used += cost
-                head.append(brief + ("\n" + body if body else ""))
+                used += len(block) + 1
+                head.append(block)
 
         if len(fold) > self.INDEX_BRIEF_DAYS:
             rest = fold[self.INDEX_BRIEF_DAYS:]
