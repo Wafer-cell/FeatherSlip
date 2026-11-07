@@ -37,9 +37,9 @@ fh = logging.FileHandler('./log.log', encoding='utf-8', mode="w")
 fh.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s', datefmt='%H:%M:%S'))
 root.addHandler(fh)
 renderer = console.Renderer()
+root.setLevel(logging.INFO)
 root.info("正在加载分词器")
 tokenizer = tiktoken.get_encoding("o200k_base")
-root.setLevel(logging.INFO)
 SHELL_WORKER_PORT = 10721
 SHELL_WORKER_URL = f"http://127.0.0.1:{SHELL_WORKER_PORT}"
 
