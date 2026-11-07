@@ -516,6 +516,14 @@ class MemoryManager:
     def _dates(self) -> list:
         return sorted(d for d in self.memory.keys() if _DATE_RE.match(str(d)))
 
+    def sessions_on(self, date: str) -> list:
+        """某天已归档的会话编号, 供 recall 落空时提示「那天有哪几轮」; 没这天返回空列表"""
+        self.memory = self._load_disk()
+        evs = self.memory.get(date)
+        if not isinstance(evs, list):
+            return []
+        return sorted({_ev_session(ev) for ev in evs})
+
     def system_prompt_hook(self):
         self.memory = self._load_disk()
         dates = self._dates()

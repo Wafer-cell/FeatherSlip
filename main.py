@@ -332,7 +332,10 @@ def recall_process(collect,messages:list):
     if mem[0] is not None:
         content = f"查找到 {date} 会话 {session} 的归档记忆: {str(mem)}"
     else:
-        content = f"未查找到 {date} 会话 {session} 的已归档记忆, 该日已有的会话编号: {memorizer.export_index()}"
+        days = memorizer.sessions_on(date)
+        hint = f"该日已有会话编号: {days}" if days else f"该日没有任何归档"
+        content = (f"未查找到 {date} 会话 {session} 的已归档记忆, {hint}。"
+                   f"以下是归档目录, 可从中挑别的日期再查:\n{memorizer.export_index()}")
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
     return messages
 
