@@ -875,16 +875,89 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
 
     return messages,pos_data
 
-def command_dispatcher(command:str,c,m):
-    def render(command:str):
-        console.simple_renderer(f" · {command} 已执行")
-    com = command.strip("/")
-    if com == "exit":
-        render(com)
-        handle_exit(c,m)
-    else:
-        console.simple_renderer(f" · 未知命令: {command}")
-        
+COMMAND_HELP = (
+    ("/help", "列出所有命令"),
+    ("/cost", "查看上下文 token 占用"),
+    ("/session", "查看当前会话编号"),
+    ("/dump", "把当前上下文写成 Naloxone 文件"),
+    ("/clear", "清空除 system 外的历史, 加 --yes 生效"),
+    ("/stop", "清除打断标志"),
+    ("/exit", "退出, 本次不写 dump"),
+)
+
+
+def command_dispatcher(command:str) -> str:
+    """处理以 / 开头的行内命令, 不进 messages。
+
+    返回 consumed -> 已处理, 回到输入符
+         exit     -> 退出主循环(不写 dump)
+         skip     -> 不算命令, 按普通输入交给模型
+    """
+    body = command[1:].strip()
+    if not body:
+        return "skip"
+    parts = body.split(maxsplit=1)
+    com = parts[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+
+    renderer.seal_if_open()
+
+    def say(text:str):
+        console.simple_renderer(f" · {text}")
+
+    if com in ("help", "h"):
+        for name, desc in COMMAND_HELP:
+            say(f"{name:<10}{desc}")
+        return "consumed"
+
+    if com in ("exit", "quit"):
+        say("/exit 已执行, 本次不写 dump")
+        return "exit"
+
+    if com == "cost":
+        count = _count_tokens(messages)
+        window, note = _get_context_window()
+        if window:
+            say(f"上下文 {count} tokens | 窗口 {window} | 占用 {count / window:.1%}")
+        else:
+            say(f"上下文 {count} tokens | 窗口未知: {note}")
+        return "consumed"
+
+    if com == "session":
+        say(f"当前会话编号: {memorizer.session}")
+        return "consumed"
+
+    if com == "dump":
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"Naloxone_{stamp}.drug")
+        try:
+            dump_str = json.dumps(messages, ensure_ascii=False)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(base64.b64encode(dump_str.encode("utf-8")).decode("utf-8"))
+            say(f"已写入 {os.path.basename(path)}")
+        except Exception as e:
+            say(f"写入失败: {e}")
+        return "consumed"
+
+    if com == "clear":
+        if arg != "--yes":
+            say(f"将清空 {len(messages) - 1} 条历史, 确认请用 /clear --yes")
+            return "consumed"
+        kept = [m for m in messages if m.get("role") == "system"]
+        messages.clear()
+        messages.extend(kept)
+        say(f"已清空, 保留 {len(kept)} 条 system")
+        return "consumed"
+
+    if com == "stop":
+        was = utils.pause.is_set()
+        utils.pause.clear()
+        say("打断标志已清除" if was else "当前没有打断标志")
+        return "consumed"
+
+    say(f"未知命令: /{com} , 试试 /help")
+    return "consumed"
+
 
 def _useless_but_nice_splash():
     _ = \
@@ -1033,12 +1106,21 @@ def main():
     try:
         while True:
             if utils.backend_ready.is_set():
-                utils.backend_ready.clear()
                 dat = input(">")
+                utils.backend_ready.clear()
                 if dat == "":
                     root.debug(f"full messages: {str(messages)}")
                     root.info("已退出")
                     break
+                if dat.startswith("/"):
+                    verdict = command_dispatcher(dat)
+                    if verdict == "exit":
+                        root.debug(f"full messages: {str(messages)}")
+                        root.info("已通过 /exit 退出")
+                        break
+                    if verdict == "consumed":
+                        utils.backend_ready.set()
+                        continue
                 messages.append(user_decorator({"role": "user", "content": dat}))
                 renderer.reset()
             try:

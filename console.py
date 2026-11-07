@@ -240,3 +240,9 @@ class Renderer:
             if sealed:
                 self._write(self._end("") + "\n")
                 self._state = "closed"
+
+
+    def seal_if_open(self):
+        """只收尾已经开过的框; 完全没输出过就什么都不做"""
+        if self._state in ("thinking", "content"):
+            self.flush(sealed=True)
