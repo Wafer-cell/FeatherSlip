@@ -10,6 +10,17 @@ GRAY = "\033[38;2;130;130;130m"
 GRAY_DIM = "\033[38;2;88;88;88m"
 RESET = "\033[0m"
 
+_WARNED = set()
+
+
+def _warn_once(msg: str):
+    """把被吞掉的东西摊出来: 同一条只喊一次, 免得刷屏"""
+    if msg in _WARNED:
+        return
+    _WARNED.add(msg)
+    sys.stderr.write(f"\n[console] {msg}\n")
+    sys.stderr.flush()
+
 RUNNING_MARK = "\u25b8"   # ▸
 DONE_MARK = "\u2713"      # ✓
 FAIL_MARK = "\u00d7"      # ×
@@ -60,7 +71,11 @@ class Renderer:
 
     @staticmethod
     def _w(ch):
-        return max(wcwidth(ch), 0)
+        w = wcwidth(ch)
+        if w < 0:
+            _warn_once(f"控制字符混进渲染流: {ch!r}")
+            return 0
+        return w
 
     def _text_w(self, text):
         return sum(self._w(c) for c in text)
@@ -93,14 +108,20 @@ class Renderer:
     def _end(self, text=""):
         return self._frame("╚", "╝", text)
 
+    def _pad(self, pad, text):
+        if pad < 0:
+            _warn_once(f"行宽溢出 {-pad} 列, 已贴边: {text[:24]!r}")
+            return 0
+        return pad
+
     def _boxed(self, text):
-        pad = self.inner - self._text_w(text)
-        return f"║{text}{' ' * max(pad, 0)}║"
+        pad = self._pad(self.inner - self._text_w(text), text)
+        return f"║{text}{' ' * pad}║"
 
     def _boxed_colored(self, text, color):
         text = self._truncate(text, self.inner - 2)
-        pad = self.inner - self._text_w(text)
-        return f"║{color}{text}{RESET}{' ' * max(pad, 0)}║"
+        pad = self._pad(self.inner - self._text_w(text), text)
+        return f"║{color}{text}{RESET}{' ' * pad}║"
 
     # ---------- 行操作 ----------
 
