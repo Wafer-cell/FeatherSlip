@@ -8,7 +8,7 @@ image.png
 full.png
 grid.png
 log.log
-Naloxone.drug
+Naloxone*.drug
 memory.json
 memory_cursor.json
 engram.json
