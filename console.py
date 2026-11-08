@@ -30,6 +30,10 @@ def simple_renderer(string:str):
     print(result)
     
 class Renderer:
+    THINKING = "thinking"
+    CONTENT = "content"
+    CLOSED = "closed"
+
     def __init__(self):
         cols, self.height = shutil.get_terminal_size()
         self.CON_LINE_LEN = cols
@@ -74,26 +78,20 @@ class Renderer:
 
     # ---------- 边框 ----------
 
-    def _head(self, text):
+    def _frame(self, left, right, text=""):
         text = self._truncate(text, self.inner)
         rest = self.inner - self._text_w(text)
         l = rest // 2
-        r = rest - l
-        return f"╔{'═' * l}{text}{'═' * r}╗"
+        return f"{left}{'═' * l}{text}{'═' * (rest - l)}{right}"
 
-    def _mid(self, text):
-        text = self._truncate(text, self.inner)
-        rest = self.inner - self._text_w(text)
-        l = rest // 2
-        r = rest - l
-        return f"╠{'═' * l}{text}{'═' * r}╣"
+    def _head(self, text=""):
+        return self._frame("╔", "╗", text)
 
-    def _end(self, text):
-        text = self._truncate(text, self.inner)
-        rest = self.inner - self._text_w(text)
-        l = rest // 2
-        r = rest - l
-        return f"╚{'═' * l}{text}{'═' * r}╝"
+    def _mid(self, text=""):
+        return self._frame("╠", "╣", text)
+
+    def _end(self, text=""):
+        return self._frame("╚", "╝", text)
 
     def _boxed(self, text):
         pad = self.inner - self._text_w(text)
@@ -147,15 +145,24 @@ class Renderer:
         while not self._ticker_stop.wait(0.4):
             self._redraw_status()
 
+    def _stop_ticker(self):
+        """停掉当前 ticker 并等它退干净。不持 self._lock 调用, 免得和 _redraw_status 抢锁死等"""
+        self._ticker_stop.set()
+        t = self._ticker
+        self._ticker = None
+        if t is not None:
+            t.join(0.6)
+
     def tool_begin(self, name):
         """工具开始执行：借当前一行动态显示，不封底框"""
+        self._stop_ticker()
         with self._lock:
-            if self._state == "closed":
+            if self._state == self.CLOSED:
                 self._state = None
             if self._cur:
                 self._commit()
             if self._state is None:
-                self._state = "thinking"
+                self._state = self.THINKING
                 sys.stdout.write(self._head("Thinking") + "\n")
                 sys.stdout.flush()
             self._tool_name = name
@@ -170,12 +177,7 @@ class Renderer:
 
     def tool_end(self, ok=True):
         """工具执行结束：把状态行改成定格的灰色结果行"""
-        self._ticker_stop.set()
-        t = self._ticker
-        self._ticker = None
-        if t is not None:
-            t.join(0.6)
-
+        self._stop_ticker()
         with self._lock:
             if not self._tool_running:
                 return
@@ -206,11 +208,15 @@ class Renderer:
             self._state = None
 
     def print(self):
+        if self._state == self.CLOSED:
+            if not any(self.thinking_buf) and not any(self.content_buf):
+                return
+            self._state = None
         if self._state is None:
             self._write(self._head("Thinking") + "\n")
-            self._state = "thinking"
+            self._state = self.THINKING
 
-        if self._state == "thinking":
+        if self._state == self.THINKING:
             new = "".join(self.thinking_buf)
             self.thinking_buf.clear()
             if new:
@@ -221,9 +227,9 @@ class Renderer:
                 if self._cur:
                     self._commit()
                 self._write(self._mid("") + "\n")
-                self._state = "content"
+                self._state = self.CONTENT
 
-        if self._state == "content":
+        if self._state == self.CONTENT:
             new = "".join(self.content_buf)
             self.content_buf.clear()
             if new:
@@ -234,15 +240,15 @@ class Renderer:
     def flush(self, sealed=True):
         """流结束：收尾当前行；sealed=False 时保留底边，等下一轮接着写"""
         self.print()
-        if self._state in ("thinking", "content"):
+        if self._state in (self.THINKING, self.CONTENT):
             if self._cur:
                 self._commit()
             if sealed:
                 self._write(self._end("") + "\n")
-                self._state = "closed"
+                self._state = self.CLOSED
 
 
     def seal_if_open(self):
         """只收尾已经开过的框; 完全没输出过就什么都不做"""
-        if self._state in ("thinking", "content"):
+        if self._state in (self.THINKING, self.CONTENT):
             self.flush(sealed=True)
