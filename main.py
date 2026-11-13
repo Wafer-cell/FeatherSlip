@@ -45,7 +45,8 @@ root.addHandler(fh)
 renderer = console.Renderer()
 root.setLevel(logging.INFO)
 # 第三方库在 DEBUG 下会把每个 chunk、每个重连都吐出来, 淹掉真正有用的那几十行
-for _noisy in ("openai", "httpx", "httpcore", "urllib3", "asyncio", "PIL", "tiktoken"):
+# httpx2/httpcore2 是 openai 3.x 换的新 HTTP 栈(它已经不依赖 httpx 了), 旧名字留着不碍事, 两边都压
+for _noisy in ("openai", "httpx", "httpx2", "httpcore", "httpcore2", "urllib3", "asyncio", "PIL", "tiktoken"):
     logging.getLogger(_noisy).setLevel(logging.WARNING)
 root.info("正在加载分词器")
 tokenizer = tiktoken.get_encoding("o200k_base")
