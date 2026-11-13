@@ -1,11 +1,16 @@
 import json
 import os
+import time
 import copy
 import re
 import hashlib
 import datetime
 
+import logging
+
 import openai
+
+log = logging.getLogger("memory")
 
 RAW_DIR = "./raw_memories"
 RAW_SEG_LIMIT = 1200      # 单段原文保留的最长字符数
@@ -74,6 +79,7 @@ def allocate_session() -> int:
     sessions[today] = last + 1
     meta["current"] = sessions[today]
     _atomic_dump(META_DATA, meta)
+    log.info(f"新开会话: {today} s{sessions[today]}")
     return sessions[today]
 
 
@@ -83,6 +89,7 @@ def resume_session() -> int:
     两者混在一起就是又一份割裂的归档"""
     meta = _load_meta_file()
     cur = meta.get("current")
+    log.debug(f"resume_session: metadata.current={cur!r}")
     if isinstance(cur, bool) or not isinstance(cur, int) or cur < 0:
         # 兼容只有 sessions 没有 current 的旧 metadata: 退化成当日最大编号
         sessions = meta.get("sessions")
@@ -90,8 +97,11 @@ def resume_session() -> int:
         if isinstance(sessions, dict):
             last = sessions.get(today)
             if isinstance(last, int) and not isinstance(last, bool) and last >= 0:
+                log.warning(f"metadata 缺 current, 退化成当日最大编号 {last}")
                 return last
+        log.warning("metadata 里既没有 current 也没有当日的 sessions, 退回 0")
         return 0
+    log.info(f"恢复上下文: 沿用崩溃前会话 s{cur}")
     return cur
 
 
@@ -156,6 +166,7 @@ class MemoryManager:
     def _resolve_start(flat: list, cursor) -> int:
         """返回本次应该从第几条开始归档。0 = 全量, 否则为增量起点"""
         if not cursor:
+            log.info(f"游标缺失, 本次全量归档 {len(flat)} 段")
             return 0
         last_len = cursor["last_len"]
         tail = cursor["tail"]
@@ -165,15 +176,19 @@ class MemoryManager:
             # 尾部窗口对齐: 上次归档前的末尾若干条是否还在原位置
             window = [_msg_hash(seg) for seg in flat[max(0, last_len - len(tail)):last_len]]
             if window == tail[-len(window):]:
+                log.debug(f"游标对齐: 从 {last_len} 起增量归档(上下文 {len(flat)} 段)")
                 return last_len
         elif last_len <= len(flat):
+            log.debug(f"游标无尾部哈希, 从 {last_len} 起增量归档")
             return last_len
         # 对不齐: 可能是上下文被换过/被截断, 试着从末尾往前找上次的最后一条
         if tail:
             wanted = tail[-1]
             for i in range(len(flat) - 1, -1, -1):
                 if _msg_hash(flat[i]) == wanted:
+                    log.warning(f"游标尾部对不齐, 从匹配位置 {i + 1} 起归档")
                     return i + 1
+        log.warning("游标完全对不齐(上下文可能被换过/截断), 退回全量归档")
         return 0
 
     # ---------- 底层 ----------
@@ -301,6 +316,9 @@ class MemoryManager:
                 "sum": summary.strip(),
                 "raw_idx": self._norm_idx(ev.get("raw_idx") or ev.get("raw")),
             })
+        dropped = len(events) - len(clean)
+        if dropped:
+            log.debug(f"校验: 剔除 {dropped} 条不合法事件, 留下 {len(clean)} 条 (date={date})")
         if not clean:
             raise ValueError("没有任何一条事件同时具备 title 与 sum")
         return date, clean
@@ -324,11 +342,12 @@ class MemoryManager:
         old_refs = [r for ev in existing if _ev_session(ev) == self.session
                     for r in ev.get("raw_ref", []) if isinstance(r, int)]
         if old_refs and max(old_refs) >= len(pool):
-            print(f"[memory] {date} 会话 {self.session} 的 raw 池与引用不一致"
-                  f"(引用到 {max(old_refs)}, 池只有 {len(pool)} 段), 丢弃本会话旧事件")
+            log.warning(f"raw 池与引用不一致: {date} s{self.session} 引用到 {max(old_refs)}, "
+                        f"池只有 {len(pool)} 段, 丢弃本会话旧事件")
             pool = []
             existing[:] = [ev for ev in existing if _ev_session(ev) != self.session]
 
+        pool_before = len(pool)
         pairs = self._tool_pairs(flat)
         for ev in events:
             body_idx, extra_idx, tags = [], [], []
@@ -375,6 +394,12 @@ class MemoryManager:
             ev["raw_ref"] = [base + k for k in range(len(picked))]
             ev.pop("raw_idx", None)
 
+        # 落盘后核对: 事件数与池增长对不上, 就是这次归档咽掉了原文
+        refs = [r for ev in events for r in ev.get("raw_ref", []) if isinstance(r, int)]
+        log.info(f"raw 池写入 {os.path.basename(path)}: 事件 {len(events)} 条, "
+                 f"池 {pool_before}→{len(pool)} 段(+{len(pool) - pool_before}), 引用 {len(refs)} 个")
+        if refs and max(refs) >= len(pool):
+            log.error(f"raw 引用越界: 最大引用 {max(refs)}, 池只有 {len(pool)} 段")
         _atomic_dump(path, pool)
 
     def _commit(self, disk: dict, date: str, events: list) -> None:
@@ -389,16 +414,19 @@ class MemoryManager:
         existing.extend(events)
         _atomic_dump(MEMORY_PATH, disk)
         self.memory = disk
+        log.info(f"归档落盘 {date}: 本次 {len(events)} 条, 当日共 {len(existing)} 条 (session={self.session})")
 
     # ---------- 对外 ----------
 
     def generate(self, messages: list, positive: list = [], negative: list = []):
         today = datetime.date.today().isoformat()
+        t_gen = time.perf_counter()
         flat_full = self._flatten(messages)
         start = self._resolve_start(flat_full, self._load_cursor())
         flat = flat_full[start:]
+        log.info(f"归档开始: 上下文 {len(flat_full)} 段, 起点 {start}, 待归档 {len(flat)} 段, session={self.session}")
         if not flat:
-            print(f"[memory] 没有尚未归档的上下文(游标 {start}/{len(flat_full)}), 跳过这次归档")
+            log.info(f"没有尚未归档的上下文(游标 {start}/{len(flat_full)}), 跳过这次归档")
             return None
 
         context_block = "\n".join(
@@ -440,12 +468,14 @@ class MemoryManager:
             result = self.__process(message)
             if not result:
                 last_err = "模型返回空内容"
+                log.warning(f"归档第 {attempt + 1} 次失败: {last_err}")
                 continue
             try:
                 date, events = self._validate(json.loads(result), today)
                 break
             except (json.JSONDecodeError, ValueError) as e:
                 last_err = str(e)
+                log.warning(f"归档第 {attempt + 1} 次输出不可用: {last_err}")
                 message.append({"role": "assistant", "content": result})
                 message.append({
                     "role": "user",
@@ -456,7 +486,7 @@ class MemoryManager:
                     ),
                 })
         if date is None or events is None:
-            print(f"[memory] 归档失败: {last_err}")
+            log.error(f"归档失败, 本次上下文未保存: {last_err}")
             return None
 
         # 只读一次盘, 后续 _store_raw/_commit 共用同一个对象:
@@ -467,17 +497,21 @@ class MemoryManager:
         self._store_raw(date, events, flat, existing if isinstance(existing, list) else [])
         self._commit(disk, date, events)
         self._save_cursor(flat_full)
+        log.info(f"归档完成: {date} {len(events)} 条事件, 耗时 {time.perf_counter() - t_gen:.1f}s")
         return json.dumps({"date": date, "events": events}, ensure_ascii=False)
 
     def recall(self, date: str, session: int = 0):
         self.memory = self._load_disk()
         if date not in self.memory:
+            log.info(f"recall {date} s{session}: 记忆库里没有这一天")
             return [None]
         all_events = self.memory[date]
         if not isinstance(all_events, list):
             return [None]
         events = [ev for ev in all_events if _ev_session(ev) == session]
         if not events:
+            log.info(f"recall {date} s{session}: 这天有记录但该会话为空 "
+                     f"(已有会话 {sorted({_ev_session(e) for e in all_events})})")
             return [None]
         path = _raw_path(date, session)
         pool = []
@@ -503,6 +537,7 @@ class MemoryManager:
                 "sum": ev.get("sum", ""),
                 "raw": raw,
             })
+        log.info(f"recall {date} s{session}: {len(out)} 条事件, 原文 {len(pool)} 段")
         return out or [None]
 
     def _expire(self, messages: list):
@@ -648,4 +683,6 @@ class MemoryManager:
         else:
             head += [t for t, _ in fold]
 
-        return "\n".join(head) if head else "记忆库为空"
+        text = "\n".join(head) if head else "记忆库为空"
+        log.debug(f"索引生成: {len(text)} 字符, 展开 {len(head) - len(fold)} 天, 折叠 {len(fold)} 天")
+        return text

@@ -32,13 +32,21 @@ import typing
 import sys
 import signal
 
+LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+os.makedirs(LOG_DIR, exist_ok=True)
+# 按日期切文件, 追加写: 同一天重启多少次都往同一个文件里攒, 昨天的不会被擦掉
+LOG_FILE = os.path.join(LOG_DIR, f"{datetime.date.today().isoformat()}.log")
+
 root = logging.getLogger()
 root.handlers.clear()
-fh = logging.FileHandler('./log.log', encoding='utf-8', mode="w")
-fh.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s', datefmt='%H:%M:%S'))
+fh = logging.FileHandler(LOG_FILE, encoding='utf-8', mode="a")
+fh.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s', datefmt='%m-%d %H:%M:%S'))
 root.addHandler(fh)
 renderer = console.Renderer()
 root.setLevel(logging.INFO)
+# 第三方库在 DEBUG 下会把每个 chunk、每个重连都吐出来, 淹掉真正有用的那几十行
+for _noisy in ("openai", "httpx", "httpcore", "urllib3", "asyncio", "PIL", "tiktoken"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 root.info("正在加载分词器")
 tokenizer = tiktoken.get_encoding("o200k_base")
 SHELL_WORKER_PORT = 10721
@@ -258,6 +266,24 @@ def _signal_write(fd: int, text: str):
             continue
 
 
+def _signal_log(text: str):
+    """信号路径往日志文件补一行。
+
+    不能用 root.critical: 按 ^C 的那一刻 logging 的锁很可能正被别的线程握着,
+    在这里等锁等于把存档流程一起拖死。O_APPEND + 单次 os.write 是原子的,
+    也不用担心和正在走的 FileHandler 交错。
+    """
+    try:
+        line = (f"{datetime.datetime.now().strftime('%m-%d %H:%M:%S')} - root - CRITICAL - {text}\n")
+        fd = os.open(LOG_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        try:
+            os.write(fd, line.encode("utf-8", "replace"))
+        finally:
+            os.close(fd)
+    except BaseException:
+        pass
+
+
 def _emergency_dump(signum, frame):
     """^C / Ctrl+Break 兜底: 抢在解释器散架前落盘, 然后硬退。
 
@@ -267,6 +293,7 @@ def _emergency_dump(signum, frame):
     global _EMERGENCY_FIRED
     if not _EMERGENCY_GUARD.acquire(blocking=False):
         # 第二次 ^C 落在落盘中间: 别把写了一半的档打断, 等它两秒再硬退
+        _signal_log(f"[^C] 信号 {signum} 二次到达, 等待落盘完成后强制退出")
         if _EMERGENCY_GUARD.acquire(timeout=2.0):
             _EMERGENCY_GUARD.release()
         os._exit(130)
@@ -276,11 +303,15 @@ def _emergency_dump(signum, frame):
             snapshot = globals().get("messages") or []
             if snapshot:
                 path = write_dump(snapshot, dump_path("crash_"))
+                line = f"[^C] 信号 {signum} 中断, 已落盘 {os.path.basename(path)} (messages={len(snapshot)})"
                 _signal_write(1, f"\n[^C] 已落盘: {os.path.basename(path)}\n")
             else:
+                line = f"[^C] 信号 {signum} 中断, 上下文为空, 未落盘"
                 _signal_write(1, "\n[^C] 上下文为空, 未落盘\n")
-    except BaseException:
+            _signal_log(line)
+    except BaseException as e:
         _signal_write(2, "\n[^C] 落盘失败\n")
+        _signal_log(f"[^C] 落盘失败: {type(e).__name__}: {e}")
     os._exit(130)
 
 
@@ -297,9 +328,10 @@ def install_sigint_hook():
 def handle_exit(collect, messages: list):
     root.critical("Agent已主动退出")
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "已主动退出"})
-    dump_str = json.dumps(messages, ensure_ascii=False)
-    root.info(f"*取件码*: {base64.b64encode(dump_str.encode('utf-8')).decode('utf-8')}")
-    write_dump(messages, os.path.join(BASE_DIR, "Naloxone.drug"))
+    # 不再把整份 base64 灌进日志: 上下文一长就是几十 KB 的一行,
+    # 既没法读也没法 grep, 文件本身就在盘上, 记个路径够了
+    path = write_dump(messages, os.path.join(BASE_DIR, "Naloxone.drug"))
+    root.info(f"存档已写入 {os.path.basename(path)} (messages={len(messages)})")
     raise InterruptedError("Agent愧对于江东父老")
 
 PTC_TIMEOUT_MAX = 900.0
@@ -844,6 +876,7 @@ def process():
     while True:
         utils.backend_run.wait()
         utils.backend_run.clear()
+        t_round = time.perf_counter()
         collectors = {}
         order = []
         temp = ""
@@ -881,6 +914,8 @@ def process():
         root.debug(result_list)
         for c in result_list:
             messages.append(generate_assistant(c))
+        # 轮次边界: 没有这一行, 事后只能看到「进程没了」, 看不出最后一轮在干嘛
+        root.info(f"后端轮次: 工具 {len(result_list)} 个, 耗时 {time.perf_counter() - t_round:.1f}s, 上下文 {len(messages)} 条")
         utils.output_pipe.put(result_list)
 
 def generate_assistant(collect):
@@ -1143,10 +1178,10 @@ def main():
         memorizer.session = args.session
     elif args.Naloxone or args.Naloxone_legency:
         memorizer.session = memory.resume_session()
-        root.info(f"纳洛酮恢复模式, 沿用会话编号 {memorizer.session}")
+        root.info(f"===== session {memorizer.session} ===== 纳洛酮恢复, 沿用上一轮编号")
     else:
         memorizer.session = memory.allocate_session()
-        root.info(f"新会话, 分配编号 {memorizer.session}")
+        root.info(f"===== session {memorizer.session} ===== 新会话, 当日分配")
     if args.debug:
         root.setLevel(logging.DEBUG)
     else:
@@ -1201,6 +1236,7 @@ def main():
                         utils.backend_ready.set()
                         continue
                 messages.append(user_decorator({"role": "user", "content": dat}))
+                root.info(f"用户输入 {len(dat)} 字符, 上下文 {len(messages)} 条")
                 renderer.reset()
             try:
                 utils.backend_run.set()
@@ -1225,6 +1261,7 @@ def main():
                     renderer.tool_begin(collect["name"] or "tool")
                     messages,pos_data = dispatcher(collect,messages,pos_data)
                     renderer.tool_end(True)
+                    root.info(f"工具 {collect['name']} 完成, 上下文 {len(messages)} 条")
                 except InterruptedError:
                     renderer.tool_end(True)
                     raise
