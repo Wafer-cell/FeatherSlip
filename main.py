@@ -255,12 +255,45 @@ _EMERGENCY_GUARD = threading.Lock()
 _EMERGENCY_FIRED = False
 
 
+def _detect_console_codec() -> str:
+    """控制台真正用的代码页。
+
+    这套环境里 sys.stdout.encoding 是 utf-8(Python 的 WindowsConsoleIO 层),
+    但 os.write 绕过了那层、直接把字节丢给 fd, 控制台会按 GetConsoleOutputCP()
+    解码 —— 拿 utf-8 的字节去喂 cp936, 中文就成了「宸茶惤鐩?」。
+    这里在模块加载时算一次存起来: 信号处理里不能再 import(导入锁可能正被占着)。
+    """
+    if os.name != "nt":
+        return "utf-8"
+    try:
+        import ctypes
+        cp = ctypes.windll.kernel32.GetConsoleOutputCP()
+        if cp:
+            return f"cp{cp}"
+    except BaseException:
+        pass
+    return "mbcs"
+
+
+_CONSOLE_CODEC = _detect_console_codec()
+
+
 def _signal_write(fd: int, text: str):
-    """信号处理路径下的输出: 不碰缓冲、不碰锁, 编码对不上就退化成 utf-8。"""
-    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
-    for codec in (enc, "utf-8"):
+    """信号处理路径下的输出: 不碰缓冲、不碰锁。
+
+    只做系统调用, 不 import、不取锁。输出被重定向到文件/管道时按 utf-8,
+    真接在控制台上时按控制台代码页, 并且换行要用 \r\n —— 原始写 fd 不会
+    自动回车, 只用 \n 的话下一行会从上一行末尾接着打印。
+    """
+    try:
+        tty = os.isatty(fd)
+    except BaseException:
+        tty = False
+    codec = _CONSOLE_CODEC if tty else "utf-8"
+    body = text.replace("\r\n", "\n").replace("\n", "\r\n") if tty else text
+    for enc in (codec, "utf-8"):
         try:
-            os.write(fd, text.encode(codec, "replace"))
+            os.write(fd, body.encode(enc, "replace"))
             return
         except BaseException:
             continue
