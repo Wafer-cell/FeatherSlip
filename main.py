@@ -30,6 +30,7 @@ import time
 import winotify
 import typing
 import sys
+import signal
 
 root = logging.getLogger()
 root.handlers.clear()
@@ -212,13 +213,93 @@ def creep_process(collect,messages:list):
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
     return messages
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def write_dump(messages: list, path: str) -> str:
+    """原子写一份 Naloxone 存档。
+
+    先落 .tmp 再 os.replace: 写到一半被 ^C 顶掉也只留个 .tmp, 不会把上一份
+    还能用的存档截成半截。目标文件已存在时先滚动成 <path>.prev, 保底留一代。
+    """
+    payload = base64.b64encode(json.dumps(messages, ensure_ascii=False).encode("utf-8")).decode("utf-8")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(payload)
+        f.flush()
+        os.fsync(f.fileno())
+    if os.path.exists(path):
+        try:
+            os.replace(path, path + ".prev")
+        except OSError:
+            pass
+    os.replace(tmp, path)
+    return path
+
+
+def dump_path(tag: str = "") -> str:
+    """带时间戳的存档路径, 用于 /dump 与崩溃落盘(不覆盖既有文件)。"""
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    return os.path.join(BASE_DIR, f"Naloxone_{tag}{stamp}.drug")
+
+
+_EMERGENCY_GUARD = threading.Lock()
+_EMERGENCY_FIRED = False
+
+
+def _signal_write(fd: int, text: str):
+    """信号处理路径下的输出: 不碰缓冲、不碰锁, 编码对不上就退化成 utf-8。"""
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    for codec in (enc, "utf-8"):
+        try:
+            os.write(fd, text.encode(codec, "replace"))
+            return
+        except BaseException:
+            continue
+
+
+def _emergency_dump(signum, frame):
+    """^C / Ctrl+Break 兜底: 抢在解释器散架前落盘, 然后硬退。
+
+    这里只做最小动作 —— 不走 logging(可能正被别的线程持锁, 一卡死就白等),
+    不走 renderer(正被主线程写一半), 只用 os.write 直接怼 stdout/err。
+    """
+    global _EMERGENCY_FIRED
+    if not _EMERGENCY_GUARD.acquire(blocking=False):
+        # 第二次 ^C 落在落盘中间: 别把写了一半的档打断, 等它两秒再硬退
+        if _EMERGENCY_GUARD.acquire(timeout=2.0):
+            _EMERGENCY_GUARD.release()
+        os._exit(130)
+    try:
+        if not _EMERGENCY_FIRED:
+            _EMERGENCY_FIRED = True
+            snapshot = globals().get("messages") or []
+            if snapshot:
+                path = write_dump(snapshot, dump_path("crash_"))
+                _signal_write(1, f"\n[^C] 已落盘: {os.path.basename(path)}\n")
+            else:
+                _signal_write(1, "\n[^C] 上下文为空, 未落盘\n")
+    except BaseException:
+        _signal_write(2, "\n[^C] 落盘失败\n")
+    os._exit(130)
+
+
+def install_sigint_hook():
+    """在 main() 一开头挂上, 早于任何可能被 ^C 打断的地方。"""
+    try:
+        signal.signal(signal.SIGINT, _emergency_dump)
+        if hasattr(signal, "SIGBREAK"):
+            signal.signal(signal.SIGBREAK, _emergency_dump)
+    except (ValueError, OSError) as e:
+        root.error(f"信号钩子装不上, 这次 ^C 不会落盘: {e}")
+
+
 def handle_exit(collect, messages: list):
     root.critical("Agent已主动退出")
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "已主动退出"})
     dump_str = json.dumps(messages, ensure_ascii=False)
     root.info(f"*取件码*: {base64.b64encode(dump_str.encode('utf-8')).decode('utf-8')}")
-    with open("./Naloxone.drug", "w", encoding="utf-8") as f:
-        f.write(base64.b64encode(dump_str.encode("utf-8")).decode("utf-8"))
+    write_dump(messages, os.path.join(BASE_DIR, "Naloxone.drug"))
     raise InterruptedError("Agent愧对于江东父老")
 
 PTC_TIMEOUT_MAX = 900.0
@@ -928,12 +1009,9 @@ def command_dispatcher(command:str) -> str:
         return "consumed"
 
     if com == "dump":
-        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"Naloxone_{stamp}.drug")
+        path = dump_path()
         try:
-            dump_str = json.dumps(messages, ensure_ascii=False)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(base64.b64encode(dump_str.encode("utf-8")).decode("utf-8"))
+            write_dump(messages, path)
             say(f"已写入 {os.path.basename(path)}")
         except Exception as e:
             say(f"写入失败: {e}")
@@ -1052,6 +1130,7 @@ def shell_worker_shutdown():
 
 def main():
     global messages, pending, pos_data
+    install_sigint_hook()
     praser = argparse.ArgumentParser(description="FeatherSlip CLI - Experimental RP Agent - v1.3.0")
     praser.add_argument("--Naloxone",action="store",help="要给这只Agent注射的纳洛酮路径")
     praser.add_argument("--Naloxone_legency",action="store",help="旧版本纳洛酮解析器, 适用于解析失败时使用")
@@ -1164,6 +1243,15 @@ def main():
             context_manage(messages)
     except InterruptedError:
         root.info("Agent主动退出")
+    except BaseException as e:
+        root.critical(f"主循环被 {type(e).__name__} 打断: {e}")
+        try:
+            if messages:
+                path = write_dump(messages, dump_path("crash_"))
+                root.info(f"崩溃落盘: {os.path.basename(path)}")
+        except BaseException:
+            root.exception("崩溃落盘失败")
+        raise
     finally:
         shell_worker_shutdown()
         root.info("FeatherSlip已退出")
