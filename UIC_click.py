@@ -40,42 +40,63 @@ def crop_cell(full_img, cell, rows=4, cols=4):
     y1 = int((r + 1) * h / rows)
     return (x0, y0), full_img.crop((x0, y0, x1, y1))
 
-def draw_dots(region_img, dot_radius=10, color=(255, 0, 0, 200)):
-    img = region_img.convert("RGBA")
-    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
-    w, h = img.size
-    d = w // 40
-    e = h // 40
+GRID_STEP = 24      # 目标点间距(px); 比旧的 40px 更密, 靠缩小准星来换清晰度
+MAX_LABEL = 26      # 行标签 a..z, 与 tool_defs 里 position 的 ^[a-z]\\d{1,2}$ 对齐
+GUTTER = 18         # 上/左侧刻度条宽度
+DOT_RADIUS = 3      # 准星外圈半径
 
-    font_size = max(10, int(dot_radius * 1.4))
+def draw_dots(region_img, dot_radius=DOT_RADIUS, color=(255, 0, 0, 255)):
+    """在区块图上叠一层可点坐标点。
+
+    输出图比原图大 GUTTER 像素(上、左各留一条刻度条), 但返回的 points 仍然是
+    **原图坐标系**下的点击点, 不含刻度条偏移 —— main.click_process 里
+    fx + lx 的换算因此不需要改动。
+    """
+    src = region_img.convert("RGB")
+    w, h = src.size
+
+    cols = max(1, min(MAX_LABEL, w // GRID_STEP))
+    rows = max(1, min(MAX_LABEL, h // GRID_STEP))
+
     try:
-        font = ImageFont.truetype("consola.ttf", font_size)
+        font = ImageFont.truetype("consola.ttf", 12)
     except OSError:
         font = ImageFont.load_default()
 
+    canvas = Image.new("RGB", (w + GUTTER, h + GUTTER), (28, 28, 28))
+    canvas.paste(src, (GUTTER, GUTTER))
+
+    overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    draw.rectangle([0, 0, canvas.size[0], GUTTER - 1], fill=(38, 38, 38, 255))
+    draw.rectangle([0, 0, GUTTER - 1, canvas.size[1]], fill=(38, 38, 38, 255))
+
     points = []
-    for r in range(e):
+    for r in range(rows):
+        py = int((r + 0.5) * h / rows)
         row_points = []
-        for c in range(d):
-            px = int((c + 0.5) * w / d)
-            py = int((r + 0.5) * h / e)
-
-            draw.ellipse(
-                [px - dot_radius, py - dot_radius,
-                 px + dot_radius, py + dot_radius],
-                fill=color
-            )
-
-            label = f"{chr(97 + r)}{c + 1}"
-            draw.text((px, py), label,
-                      fill=(255, 255, 255, 230),
-                      anchor="mm", font=font)
-
+        for c in range(cols):
+            px = int((c + 0.5) * w / cols)
+            cx, cy = px + GUTTER, py + GUTTER
+            draw.ellipse([cx - dot_radius, cy - dot_radius,
+                          cx + dot_radius, cy + dot_radius],
+                         outline=color, width=1)
+            draw.ellipse([cx - 1, cy - 1, cx + 1, cy + 1], fill=(255, 255, 255, 255))
             row_points.append((px, py))
         points.append(row_points)
 
-    img = Image.alpha_composite(img, overlay)
+    img = Image.alpha_composite(canvas.convert("RGBA"), overlay)
+
+    # 刻度条最后画, 压住准星也不会被盖掉
+    draw = ImageDraw.Draw(img)
+    tick = (255, 214, 102, 255)
+    for c in range(cols):
+        px = int((c + 0.5) * w / cols) + GUTTER
+        draw.text((px, GUTTER // 2), str(c + 1), fill=tick, anchor="mm", font=font)
+    for r in range(rows):
+        py = int((r + 0.5) * h / rows) + GUTTER
+        draw.text((GUTTER // 2, py), chr(97 + r), fill=tick, anchor="mm", font=font)
+
     return img.convert("RGB"), points
 
 def debug_entrance():
