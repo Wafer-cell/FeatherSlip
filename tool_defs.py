@@ -298,7 +298,7 @@ TOOLS = [
         "type":"function",
         "function":{
             "name":"construct_memories",
-            "description":"调用后会压缩当前整个上下文窗口并存储",
+            "description":"调用后会对当前完整上下文窗口进行归档并存储(仅读取当前上下文)",
             "parameters":{
                 "type":"object",
                 "properties":{
