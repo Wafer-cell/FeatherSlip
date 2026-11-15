@@ -923,28 +923,70 @@ def token_count_process(collect,messages:list):
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
     return messages
 
-def context_manage(messages:list, expire_window:int = 10):
+def _rounds_back(messages:list) -> list:
+    """每条消息身后还隔着几次工具调用。
+
+    边界是「带 tool_calls 的 assistant」: 它自己记 0, 它之后的结果消息也记 0,
+    再往前遇到上一个带 tool_calls 的 assistant 就变成 1, 依此类推。
+
+    注意这不是"轮"而是"次": process() 里 result_list 是逐条 append 成独立
+    assistant 消息的, 所以同一轮里的 N 次工具调用会被数成 N 次。这个语义正好
+    合适 —— 一轮里连着跑十几次 ptc 是常态, 按消息条数算的话, 图片(3 条)和
+    长返回会把计数迅速顶上去, 导致刚跑完的代码当场被压成占位符。
+    """
+    out = [0] * len(messages)
+    rounds = 0
+    for i in range(len(messages) - 1, -1, -1):
+        out[i] = rounds
+        msg = messages[i]
+        if msg.get("role") == "assistant" and msg.get("tool_calls"):
+            rounds += 1
+    return out
+
+
+PTC_CODE_EXPIRED = "# [已压缩] ptc 代码原文未保留, 需要重跑请重写"
+
+
+def context_manage(messages:list, expire_rounds:int = 8):
+    """把超期的图片 / web 结果 / ptc 代码换成占位符, 免得整段代码常驻上下文。
+
+    判据见 _rounds_back: 最近 expire_rounds 次工具调用以内的内容一律不动。
+
+    PTC_CODE_EXPIRED 特意写成一行 Python 注释: 占位符本身如果不合法, 万一哪天又被
+    当成代码塞进 ptc.py, 下一次调用就是 line 1 SyntaxError, 看着像执行器坏了。
+    写成注释的话跑出来是空输出, 不会把后续调用一起打断。
+    """
+    rounds_back = _rounds_back(messages)
     for i in range(len(messages)):
-        if messages[i]["role"] == "user":
-            if isinstance(messages[i]["content"],list):
-                if len(messages) - 1 - i > expire_window:
-                    messages[i]["content"] = "[ - 图片已过期 - ]"
-        if messages[i]["role"] == "tool":
-            if isinstance(messages[i]["content"],str) and messages[i]["content"].startswith("[web_module]"):
-                if len(messages) - 1 - i > expire_window:
-                    messages[i]["content"] = "[ - 内容已过期 - ]"
-            if isinstance(messages[i]["content"],str) and messages[i]["content"].startswith("[ptc]"):
-                if len(messages) - 1 - i > expire_window:
-                    messages[i]["content"] = "[ - PTC反馈已过期 - ]"
-        if messages[i]["role"] == "assistant":
-            if messages[i].get("tool_calls"):
-                data = messages[i].get("tool_calls")[0]
-                if data["function"]["name"] == "ptc":
-                    if len(messages) - 1 - i > expire_window:
-                        json_data = json.loads(data["function"]["arguments"])
-                        json_data["code"] = "[ - ptc代码已被清理 - ]"
-                        compressed_args = json.dumps(json_data)
-                        data["function"]["arguments"] = compressed_args
+        if rounds_back[i] <= expire_rounds:
+            continue
+        msg = messages[i]
+        role = msg.get("role")
+        if role == "user":
+            if isinstance(msg.get("content"), list):
+                msg["content"] = "[ - 图片已过期 - ]"
+        elif role == "tool":
+            content = msg.get("content")
+            if isinstance(content, str):
+                if content.startswith("[web_module]"):
+                    msg["content"] = "[ - 内容已过期 - ]"
+                elif content.startswith("[ptc]"):
+                    msg["content"] = "[ptc] 输出已过期, 原文未保留"
+        elif role == "assistant":
+            # tool_calls 可能是多个, 原来只看 [0], 排在后面的 ptc 永远漏压
+            for tc in (msg.get("tool_calls") or []):
+                func = tc.get("function") or {}
+                if func.get("name") != "ptc":
+                    continue
+                try:
+                    args = json.loads(func.get("arguments") or "{}")
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(args, dict):
+                    continue
+                args["code"] = PTC_CODE_EXPIRED
+                func["arguments"] = json.dumps(args, ensure_ascii=False)
+
 
 
 
