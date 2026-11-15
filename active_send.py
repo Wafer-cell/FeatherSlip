@@ -61,6 +61,17 @@ def _wait_timer(seconds: float) -> bool:
     return True
 
 
+def _fallback():
+    """一次性: 触发过就落回 timeout 并清零时长。
+
+    保留 "timeout" 这个标记而不是清成空串, 是为了让状态可读 —— 日志或
+    pdb 里一眼看得出"它跑过一轮并自落了"。行为上等价于停用: 时长是 0,
+    timeout 分支会走 seconds <= 0 那条直接睡过去。
+    """
+    utils.data_manager.update_timeout(0.0)
+    utils.data_manager.set_int_type("timeout")
+
+
 def _fire(reason: str):
     utils.active_send_reason.put(reason)
     utils.active_send.set()
@@ -78,7 +89,7 @@ def main():
             if result != "changed":
                 # 用户自己输入了, 或者等满 300 秒都没动 —— 都不该塞话进去
                 continue
-            utils.data_manager.set_int_type("")   # 一次性: 触发过就作废, 不然会连环唤醒
+            _fallback()   # 一次性: 触发过就落回 timeout, 不然每切一次窗口都插话
             _fire("主动唤醒激活: 发送中断: focus_change ; 中断执行器返回: changed")
         elif int_type == "timeout":
             try:
@@ -90,7 +101,7 @@ def main():
                 time.sleep(0.2)
                 continue
             if _wait_timer(seconds):
-                utils.data_manager.set_int_type("")   # 一次性, 同上
+                _fallback()   # 一次性, 同上
                 _fire("主动唤醒激活: 发送中断: timer ; 已等待 {:g} 秒".format(seconds))
         else:
             time.sleep(0.2)
