@@ -1,77 +1,96 @@
-import utils
-import threading
-import queue
+"""主动唤醒: 在主循环等待输入期间, 按设定条件替用户"说一句话"。
+
+两种中断类型(存在 utils.data_manager 里):
+  focus_change  前台窗口(pid + 标题)一旦变化就唤醒
+  timeout       等待指定秒数后唤醒, 期间用户自己输入则作废
+
+实现要点:
+  * 单线程轮询, 不用双线程队列。旧版让主线程往共享队列塞标题、再立刻自己
+    取回来, 唤醒条件退化成"我塞了一句我读到了", 而且两个消费者抢同一个
+    FIFO 会让真正的 watcher 永久卡在 get() 上。
+  * 每一轮都必须阻塞或 sleep, 否则 backend_ready 一直是 set 的时候会空转
+    烧满一个核。
+  * 唤醒后先等主循环把 backend_ready 清掉, 再重新开始监测 —— 否则用户为了
+    回到终端而切换窗口这个动作, 会立刻被算成下一次"变化"。
+"""
+
 import time
 
-_run = threading.Event()
-_finish = threading.Event()
-_watcher_run = threading.Event()
-_watcher_data = queue.Queue()
-_finish_reason = queue.Queue()
-_stop = threading.Event()
+import utils
 
-def _timer():
-    while True:
-        _run.wait()
-        _run.clear()
-        target = utils.data_manager.get_timeout()
-        if isinstance(target,int):
-            target = float(target)
-        if isinstance(target,float):
-            pass
-        else:
-            _finish.set()
-            _finish_reason.put("not int or float")
-            continue
-        while target > 0:
-            if utils.backend_ready.is_set():
-                if _stop.is_set():
-                    break
-                target -= 0.1
-                time.sleep(0.1)
-            else:
-                break
-        if target > 0 and not _stop.is_set():
-            reason = "int: user input"
-        elif _stop.is_set():
-            reason = "int: programmed"
-        else:
-            reason = "int: timeout"
-        _finish.set()
-        _finish_reason.put(reason)
+POLL_INTERVAL = 0.1          # 轮询间隔(秒)
+FOCUS_WAIT_TICKS = 3000      # 焦点模式最长等待 300 秒
 
-def _backend_watcher():
-    while True:
-        _watcher_run.wait()
-        _watcher_run.clear()
-        prev = _watcher_data.get()
-        counter = 0
-        changed = False
-        while counter <= 3000 or not changed:
-            current = utils.get_foreground_window_info()["window_title"]
-            if current == prev:
-                time.sleep(0.1)
-                counter += 1
-            else:
-                changed = True
-        result = "changed" if changed else "timeout"
-        _watcher_data.put(result)
+
+def window_key() -> str:
+    """当前前台窗口的指纹。
+
+    用 pid 而不是 process_name: 同一个程序开两个窗口时名字一模一样,
+    只看标题会漏掉"切到另一个同类窗口但标题相同"的情况。
+    """
+    try:
+        info = utils.get_foreground_window_info()
+    except Exception as e:          # 进程恰好在比较的瞬间退出过
+        return f"<err:{type(e).__name__}>"
+    return "{}|{}|{}".format(info["pid"], info["process_name"], info["window_title"])
+
+
+def _wait_focus() -> str:
+    prev = window_key()
+    for _ in range(FOCUS_WAIT_TICKS):
+        if not utils.backend_ready.is_set():
+            return "int: user input"
+        if utils.data_manager.get_int_type() != "focus_change":
+            # 等在途中被改成了别的模式: 立刻让位, 别抱着旧配置干等 300 秒
+            return "int: config changed"
+        if window_key() != prev:
+            return "changed"
+        time.sleep(POLL_INTERVAL)
+    return "timeout"
+
+
+def _wait_timer(seconds: float) -> bool:
+    """True 表示到点该唤醒; False 表示这一轮被用户输入作废。"""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if not utils.backend_ready.is_set():
+            return False
+        if utils.data_manager.get_int_type() != "timeout":
+            return False
+        time.sleep(POLL_INTERVAL)
+    return True
+
+
+def _fire(reason: str):
+    utils.active_send_reason.put(reason)
+    utils.active_send.set()
+    # 等主循环消费掉这一轮(它会 clear backend_ready), 再从干净状态重新计时
+    while utils.backend_ready.is_set():
+        time.sleep(0.05)
+
 
 def main():
-    timer = threading.Thread(target=_timer,daemon=True)
-    timer.start()
-    watcher = threading.Thread(target=_backend_watcher,daemon=True)
-    watcher.start()
     while True:
         utils.backend_ready.wait()
-        timeout = utils.data_manager.get_timeout()
         int_type = utils.data_manager.get_int_type()
         if int_type == "focus_change":
-            _watcher_data.put(utils.get_foreground_window_info()["window_title"])
-            _watcher_run.set()
-            result = _watcher_data.get()
-            utils.active_send.set()
-            utils.active_send_reason.put(f"主动唤醒激活: 发送中断: {int_type} ; 中断执行器返回: {result}")
-
-
-
+            result = _wait_focus()
+            if result != "changed":
+                # 用户自己输入了, 或者等满 300 秒都没动 —— 都不该塞话进去
+                continue
+            utils.data_manager.set_int_type("")   # 一次性: 触发过就作废, 不然会连环唤醒
+            _fire("主动唤醒激活: 发送中断: focus_change ; 中断执行器返回: changed")
+        elif int_type == "timeout":
+            try:
+                seconds = float(utils.data_manager.get_timeout())
+            except (TypeError, ValueError):
+                seconds = 0.0
+            if seconds <= 0:
+                # 没设时长就不激活。这里必须睡, 否则会空转
+                time.sleep(0.2)
+                continue
+            if _wait_timer(seconds):
+                utils.data_manager.set_int_type("")   # 一次性, 同上
+                _fire("主动唤醒激活: 发送中断: timer ; 已等待 {:g} 秒".format(seconds))
+        else:
+            time.sleep(0.2)

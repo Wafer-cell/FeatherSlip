@@ -679,14 +679,26 @@ def find_files(collect,messages:list):
     return messages
 
 def handle_active_invoke(collect,messages:list):
-    data = json.loads(collect["params"])
-    interruption = data["interruption"]
+    params = json.loads(collect["params"])
+    interruption = params["interruption"]
     if interruption == "focus_change":
         utils.data_manager.set_int_type("focus_change")
         result = "中断已设置为焦点切换"
     elif interruption == "timer":
-        utils.data_manager.set_int_type("timeout")
-        result = "中断已设置为计时器超时"
+        raw = params.get("timeout")
+        if raw is None:
+            result = "timer 模式必须提供 timeout(秒), 本次未变更中断设置"
+        else:
+            try:
+                seconds = float(raw)
+            except (TypeError, ValueError):
+                seconds = -1.0
+            if seconds <= 0:
+                result = f"timeout 必须为正数, 收到 {raw!r}, 本次未变更中断设置"
+            else:
+                utils.data_manager.update_timeout(seconds)
+                utils.data_manager.set_int_type("timeout")
+                result = f"中断已设置为计时器超时, {seconds:g} 秒后唤醒"
     else:
         result = f"非法中断类型: {interruption}"
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": result})
