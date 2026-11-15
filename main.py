@@ -965,6 +965,34 @@ def send():
         result[2] = getattr(delta, "tool_calls", None) or None
         yield result
 
+class _BackendFailed:
+    """send() 抛异常时用的哨兵。
+
+    __getitem__ 一律给空串, 是为了万一哪天有代码没先判断就 result[0] 了,
+    也不会再炸第二次。正常情况下 process() 会在循环开头就认出它。
+    """
+
+    def __init__(self, detail: str = ""):
+        self.detail = detail
+
+    def __getitem__(self, index):
+        return ""
+
+
+def _safe_send():
+    """把 send() 的异常挡在生成器里, 换成吐一个哨兵。
+
+    原来 send() 一抛异常, process() 这个线程就静默死掉, 而主循环还卡在
+    utils.output_pipe.get() 上 —— 屏幕上看着一直有动静, 后端其实早就没了,
+    日志里连条尾巴都没有。这种"假死"比崩溃难查得多, 所以在这里兜住。
+    """
+    try:
+        yield from send()
+    except Exception as exc:
+        root.exception(f"后端异常: {type(exc).__name__}: {exc}")
+        yield _BackendFailed(" ".join(f"{type(exc).__name__}: {exc}".split()))
+
+
 def process():
     global messages
     while True:
@@ -976,7 +1004,11 @@ def process():
         temp = ""
         thinking = False
         renderer.reset(keep_state=True)
-        for result in send():
+        failed = None
+        for result in _safe_send():
+            if isinstance(result, _BackendFailed):
+                failed = result
+                break
             renderer.buf(result)
             renderer.print() 
             if not thinking and result[0] != "":
@@ -999,6 +1031,17 @@ def process():
                     if c["assist"] == "":
                         c["assist"] = temp
                         temp = ""  
+        if failed is not None:
+            # 封掉渲染框, 把错误打红到 stdout(完整栈已经进日志), 再塞个空列表
+            # 让主循环正常收尾回到等待输入 —— 这一轮的半截内容不进 messages,
+            # 上下文保持干净, 你可以直接再输入一句重试。
+            try:
+                renderer.flush(sealed=True)
+            except Exception:
+                pass
+            console.simple_renderer(f"{console.RED}后端异常 {failed.detail}{console.RESET}")
+            utils.output_pipe.put([])
+            continue
         result_list = [collectors[i] for i in order]
         renderer.flush(sealed=not result_list)
         if result_list:
