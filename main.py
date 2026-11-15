@@ -31,6 +31,7 @@ import winotify
 import typing
 import sys
 import signal
+import active_send
 
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -86,17 +87,49 @@ messages = [{"role": "system", "content": system_prompt + f"特别的记忆: {en
 pos_data = ((0, 0), [])
 pending = []
 
-def toaster(template:typing.Literal["","finish","startup"] = "",msg:str = "", title:str = ""):
-    if template != "":
-        if template == "finish":
+class Toaster:
+    def __init__(self):
+        self.enabled = False
+        self.full_mode = False
+        control = con_optional["notification_level"]
+        if control != "disabled":
+            self.enabled = True
+        if control == "essentical":
+            pass
+        elif control == "full":
+            full_flag = True
+        else:
+            root.warning(" config.yaml/optional/notification_level 为无效参数, 将以essential等级运行")
+
+    def template(self,template_id:typing.Literal["finish","startup","tool_call","tool_call_finish"],tool_name:str = ""):
+        FULL = ["tool_call","tool_call_finish"]
+        toast = winotify.Notification("FeatherSlip","(＃°Д°)","这行字“理论上”不应该出现...对吧...?")
+        if not self.enabled:
+            return
+        if template_id == "finish":
             toast = winotify.Notification("FeatherSlip","所有操作执行完毕","等待输入")
             toast.set_audio(winotify.audio.LoopingAlarm2,False)
-        else:
+        elif template_id == "startup":
             toast = winotify.Notification("FeatherSlip","欢迎回来","程序已就绪")
             toast.set_audio(winotify.audio.LoopingAlarm10,False)
-    else:
+        elif template_id == "tool_call":
+            toast = winotify.Notification("FeatherSlip","正在执行工具",f"{tool_name} 正在运行")
+            toast.set_audio(winotify.audio.LoopingAlarm9,False)
+        elif template_id == "tool_call_finish":
+            toast = winotify.Notification("FeatherSlip","工具",f"{tool_name} 执行完成")
+            toast.set_audio(winotify.audio.LoopingAlarm4,False)
+        if self.full_mode or template_id not in FULL:
+            toast.show()
+        else:
+            return
+
+    def toast(self,msg:str = "", title:str = ""):
+        if not self.enabled:
+            return
         toast = winotify.Notification("FeatherSlip",title,msg)
-    toast.show()
+        toast.show()
+
+toaster = Toaster()
 
 def user_decorator(msg:dict):
     time_data = datetime.datetime.now().strftime("%Y-%m-%d - %H:%M:%S")
@@ -645,6 +678,20 @@ def find_files(collect,messages:list):
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": result})
     return messages
 
+def handle_active_invoke(collect,messages:list):
+    data = json.loads(collect["params"])
+    interruption = data["interruption"]
+    if interruption == "focus_change":
+        utils.data_manager.set_int_type("focus_change")
+        result = "中断已设置为焦点切换"
+    elif interruption == "timer":
+        utils.data_manager.set_int_type("timeout")
+        result = "中断已设置为计时器超时"
+    else:
+        result = f"非法中断类型: {interruption}"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": result})
+    return messages
+
 def grid_process(collect,messages:list):
     mode = json.loads(collect["params"])["screenshot"]
     if mode:
@@ -1017,6 +1064,8 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         messages = web_help_process(collect,messages)
     elif collect["name"] == "ptc":
         messages = ptc_handle(collect,messages)
+    elif collect["name"] == "set_active_invoke":
+        messages = handle_active_invoke(collect,messages)
     else:
         messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"未知工具: {collect['name']}"})
     if utils.pause.is_set():
@@ -1249,12 +1298,14 @@ def main():
     bhsw.start()
     bpp = threading.Thread(target=backend_pause,daemon=True)
     bpp.start()
+    active_invoke = threading.Thread(target=active_send.main,daemon=True)
+    active_invoke.start()
     utils.backend_ready.set()
-    toaster("startup")
+    toaster.template("startup")
     try:
         while True:
             if utils.backend_ready.is_set():
-                dat = input(">")
+                dat = utils.customized_input(">")
                 utils.backend_ready.clear()
                 if dat == "":
                     root.debug(f"full messages: {str(messages)}")
@@ -1293,8 +1344,10 @@ def main():
                     break
                 try:
                     renderer.tool_begin(collect["name"] or "tool")
+                    toaster.template("tool_call",collect["name"])
                     messages,pos_data = dispatcher(collect,messages,pos_data)
                     renderer.tool_end(True)
+                    toaster.template("tool_call_finish",collect["name"])
                     root.info(f"工具 {collect['name']} 完成, 上下文 {len(messages)} 条")
                 except InterruptedError:
                     renderer.tool_end(True)
@@ -1306,7 +1359,7 @@ def main():
 
             if result or not pending:
                 utils.backend_ready.set()
-                toaster("finish")
+                toaster.template("finish")
             if pending:
                 renderer.print()
             else:
@@ -1326,5 +1379,6 @@ def main():
     finally:
         shell_worker_shutdown()
         root.info("FeatherSlip已退出")
+
 if __name__ == "__main__":
     main()

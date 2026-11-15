@@ -563,7 +563,7 @@ class MemoryManager:
         self.memory = self._load_disk()
         dates = self._dates()
         temp = dates[-1] if dates else "[暂无记忆]"
-        return f" | 当前记忆中枢保留的最后一条记忆的日期索引: {temp} , 建议在用户第一轮对话开始后, 输出回复前先recall一下过去的事情"
+        return f" | 在首次启动后(用户正式输入前)请使用get_memory_index工具获取索引, 并根据索引按需recall对应对话. 同时, 请确保: {temp} 的最后一个session对话被回忆过"
 
     INDEX_TITLES_PER_DAY = 15     # 索引里每天最多展开多少条事件标题(多场会话时按场分配)
     INDEX_BUDGET = 2600           # 展开部分的字符预算; 超预算的日期退化成一行「未展开」

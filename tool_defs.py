@@ -473,5 +473,27 @@ TOOLS = [
                 "required":["code","level","timeout"]
             }
         }
-    }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"set_active_invoke",
+            "description":"配置自动唤醒",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "interruption":{
+                        "type":"string",
+                        "description":"自动唤醒条件(focus_change为当前焦点窗口改变时唤醒; timer为在设定时间后唤醒)",
+                        "enum":["timer","focus_change"]
+                    },
+                    "timeout":{
+                        "type":"number",
+                        "description":"(仅timer中断可用)设定x秒后唤醒你"
+                    }
+                },
+                "required":["interruption"]
+            }
+        }
+    },
 ]
