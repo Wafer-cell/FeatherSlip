@@ -92,18 +92,18 @@ class Toaster:
     def __init__(self):
         self.enabled = False
         self.full_mode = False
-        control = con_optional["notification_level"]
+        control = con_optional.get("notification_level", "essential")
         if control != "disabled":
             self.enabled = True
-        if control == "essentical":
+        if control in ("essential", "essentical"):
             pass
         elif control == "full":
-            self.full_flag = True
+            self.full_mode = True
         else:
             root.warning(" config.yaml/optional/notification_level 为无效参数, 将以essential等级运行")
 
     def template(self,template_id:typing.Literal["finish","startup","tool_call","tool_call_finish"],tool_name:str = ""):
-        FULL = ["tool_call","tool_call_finish"]
+        FULL = ["tool_call_finish"]
         toast = winotify.Notification("FeatherSlip","(＃°Д°)","这行字“理论上”不应该出现...对吧...?")
         if not self.enabled:
             return
