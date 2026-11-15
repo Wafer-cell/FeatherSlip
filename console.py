@@ -1,3 +1,4 @@
+import re
 import shutil
 import sys
 import threading
@@ -8,7 +9,12 @@ from wcwidth import wcwidth
 
 GRAY = "\033[38;2;130;130;130m"
 GRAY_DIM = "\033[38;2;88;88;88m"
+RED = "\033[38;2;210;70;70m"
 RESET = "\033[0m"
+
+# 量列宽时得先把它剥掉: wcwidth 会把转义序列里的 "[" "3" "8" 全算成 1 列,
+# 一行带色的文字在框里会凭空"溢出", 直接落进下面的截断分支。
+_ANSI_RE = re.compile(r"\033\[[0-9;]*m")
 
 _WARNED = set()
 
@@ -29,11 +35,29 @@ def simple_renderer(string:str):
     cols,height = shutil.get_terminal_size()
     available = cols - 2
     head = f"╔{"═"*available}╗\n"
+    plain = _ANSI_RE.sub("", string)
     num = 0
-    for x in string:
-        num += wcwidth(x)
+    for x in plain:
+        num += max(wcwidth(x), 0)
     if num > available:
-        body = ""
+        # 超宽就截断。以前这里直接把 body 丢掉, 只剩上下两个空框 —
+        # 异常信息一长(带 traceback 或者长 URL)就什么都看不到, 只看到╔╗╚╝。
+        cut = []
+        used = 0
+        for x in plain:
+            w = max(wcwidth(x), 0)
+            if used + w > available - 1:
+                break
+            cut.append(x)
+            used += w
+        # 截断掉的是纯文本, 颜色前缀得自己捡回来, 否则长错误信息会变回默认色,
+        # 混在一片正常输出里认不出来。
+        prefix = ""
+        for m in _ANSI_RE.finditer(string):
+            if m.start() != len(prefix):
+                break
+            prefix += m.group(0)
+        body = f"║{prefix}{"".join(cut)}…{RESET}{" "*(available - used - 1)}║\n"
     else:
         body = f"║{string + " "*(available - num)}║\n"
     tail = f"╚{"═"*available}╝\n"
