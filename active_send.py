@@ -55,13 +55,32 @@ def _wait_timer(seconds: float) -> bool:
     while True:
         if not utils.backend_ready.is_set():
             return False
-        if utils.data_manager.get_int_type() != "timeout":
+        int_type = utils.data_manager.get_int_type()
+        if int_type not in ("timeout", ""):
+            # 被改成 focus_change 之类: 立刻让位, 别抱着旧配置干等
             return False
         remain = deadline - time.monotonic()
         if remain <= 0:
             return True
         # 最后一觉不睡满一拍, 否则短间隔的过冲能到一整个 POLL_INTERVAL
         time.sleep(min(POLL_INTERVAL, remain))
+
+
+def _timer_seconds(int_type: str):
+    """本轮 timer 该等多少秒。None 或 <=0 表示停摆。
+
+    int_type 为空串 = 启动之后还没人显式设置过。这时如果 config 给了
+    idle_timeout 就按它起算 —— 否则常驻永远起不来: timeout 的初值是 0,
+    而唯一会写它的 _fallback 只有"触发之后"才会被调用, 是个死循环的蛋。
+    """
+    if int_type == "":
+        return utils.data_manager.get_idle_timeout()
+    if int_type != "timeout":
+        return None
+    try:
+        return float(utils.data_manager.get_timeout())
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _fallback():
@@ -99,17 +118,13 @@ def main():
                 continue
             _fallback()   # 一次性: 触发过就落回 timeout, 不然每切一次窗口都插话
             _fire("主动唤醒激活: 发送中断: focus_change ; 中断执行器返回: changed")
-        elif int_type == "timeout":
-            try:
-                seconds = float(utils.data_manager.get_timeout())
-            except (TypeError, ValueError):
-                seconds = 0.0
-            if seconds <= 0:
-                # 没设时长就不激活。这里必须睡, 否则会空转
-                time.sleep(0.2)
-                continue
-            if _wait_timer(seconds):
-                _fallback()   # 一次性, 同上
-                _fire("主动唤醒激活: 发送中断: timer ; 已等待 {:g} 秒".format(seconds))
-        else:
+            continue
+        seconds = _timer_seconds(int_type)
+        if not seconds or seconds <= 0:
+            # 没设时长就不激活。这里必须睡, 否则会空转烧一个核
             time.sleep(0.2)
+            continue
+        if _wait_timer(seconds):
+            # 触发后落回 idle_timeout(常驻) 或 0(停摆), 由 _fallback 决定
+            _fallback()
+            _fire("主动唤醒激活: 发送中断: timer ; 已等待 {:g} 秒".format(seconds))
