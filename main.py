@@ -98,7 +98,7 @@ class Toaster:
         if control == "essentical":
             pass
         elif control == "full":
-            full_flag = True
+            self.full_flag = True
         else:
             root.warning(" config.yaml/optional/notification_level 为无效参数, 将以essential等级运行")
 
