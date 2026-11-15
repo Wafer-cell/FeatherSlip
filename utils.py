@@ -11,6 +11,9 @@ class data:
     def __init__(self):
         self.timeout = 0.0
         self.target_interrupt = ""
+        # 常驻间隔: 由 config.yaml 的 optional/idle_timeout 注入, 单位秒。
+        # 0 表示关闭常驻 —— 主动唤醒触发过一次之后就此停摆, 等下次显式设置。
+        self.idle_timeout = 0.0
 
     def update_timeout(self,timeout:float):
         self.timeout = timeout
@@ -23,6 +26,22 @@ class data:
 
     def get_int_type(self):
         return self.target_interrupt
+
+    def set_idle_timeout(self,value) -> float:
+        """从 config 注入常驻间隔。
+
+        非法值一律折成 0(等于关闭), 不抛异常 —— 这行在模块加载阶段执行,
+        抛出去整个程序就起不来, 不值得为一个可选项冒这个险。
+        """
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            seconds = 0.0
+        self.idle_timeout = seconds if seconds > 0 else 0.0
+        return self.idle_timeout
+
+    def get_idle_timeout(self) -> float:
+        return self.idle_timeout
 
 data_manager = data()
 backend_run = threading.Event()

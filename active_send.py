@@ -52,23 +52,31 @@ def _wait_focus() -> str:
 def _wait_timer(seconds: float) -> bool:
     """True 表示到点该唤醒; False 表示这一轮被用户输入作废。"""
     deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+    while True:
         if not utils.backend_ready.is_set():
             return False
         if utils.data_manager.get_int_type() != "timeout":
             return False
-        time.sleep(POLL_INTERVAL)
-    return True
+        remain = deadline - time.monotonic()
+        if remain <= 0:
+            return True
+        # 最后一觉不睡满一拍, 否则短间隔的过冲能到一整个 POLL_INTERVAL
+        time.sleep(min(POLL_INTERVAL, remain))
 
 
 def _fallback():
-    """一次性: 触发过就落回 timeout 并清零时长。
+    """触发过之后落回 timeout 分支。
 
-    保留 "timeout" 这个标记而不是清成空串, 是为了让状态可读 —— 日志或
-    pdb 里一眼看得出"它跑过一轮并自落了"。行为上等价于停用: 时长是 0,
-    timeout 分支会走 seconds <= 0 那条直接睡过去。
+    时长取自 config 的 idle_timeout(常驻间隔):
+      > 0  常驻。醒一次 -> 落回 timeout(间隔) -> 再醒, 一直转下去。仍然是 idle
+           语义: 期间你输入过、或者我在跑工具, _wait_timer 会直接作废这一轮。
+      0    关闭常驻。清成 0 时长, timeout 分支走 seconds <= 0 那条睡过去,
+           等于停摆, 等下一次显式 set_active_invoke。
+
+    保留 "timeout" 这个标记而不是清成空串, 是为了让状态可读 —— 日志或 pdb
+    里一眼看得出"它跑过一轮并自落了"。
     """
-    utils.data_manager.update_timeout(0.0)
+    utils.data_manager.update_timeout(utils.data_manager.get_idle_timeout())
     utils.data_manager.set_int_type("timeout")
 
 

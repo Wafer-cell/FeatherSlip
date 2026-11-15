@@ -60,6 +60,7 @@ if os.path.exists("./config.yaml"):
         con = [x for x in yaml.safe_load_all(f)]
         con_core = con[0]["core"]
         con_optional = con[1]["optional"]
+        utils.data_manager.set_idle_timeout(con_optional.get("idle_timeout", 0))
         global_header = {'Accept': 'application/json','Authorization': f'Bearer {con_core["key"]}'}
         json_header = dict(global_header)
         json_header['Content-Type'] = 'application/json'
