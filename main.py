@@ -103,7 +103,7 @@ class Toaster:
             root.warning(" config.yaml/optional/notification_level 为无效参数, 将以essential等级运行")
 
     def template(self,template_id:typing.Literal["finish","startup","tool_call","tool_call_finish"],tool_name:str = ""):
-        FULL = ["tool_call_finish"]
+        ESSENTIAL = ["startup", "finish"]   # essential 档只放这两条, 其余全交给 full
         toast = winotify.Notification("FeatherSlip","(＃°Д°)","这行字“理论上”不应该出现...对吧...?")
         if not self.enabled:
             return
@@ -119,7 +119,7 @@ class Toaster:
         elif template_id == "tool_call_finish":
             toast = winotify.Notification("FeatherSlip","工具",f"{tool_name} 执行完成")
             toast.set_audio(winotify.audio.LoopingAlarm4,False)
-        if self.full_mode or template_id not in FULL:
+        if self.full_mode or template_id in ESSENTIAL:
             toast.show()
         else:
             return
