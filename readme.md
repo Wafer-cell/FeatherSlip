@@ -2,7 +2,7 @@
 
 基于Python的实验性Harness
 
-##
+---
 
 ### 概述
 
@@ -14,18 +14,18 @@
 - “轻量化”(项目本身很小巧)
 - 无前端页面(使用CLI)
 
-##
+---
 
 ### 关于 奇美拉(Chimera) 架构
 **关键特征:**
 
 将**角色扮演**与**Agent功能**用一种奇怪的方式进行了深度嵌合
 
-简单来说就是将 **一份完整的角色卡(实际比正常角色卡要缺很多东西, 此处仅为类比)** 剥离了大部分角色信息, 仅 **保留基础人设(例如姓名、外貌、以及一些基础性格设定)** 然后与一个在 **Tool Definations** 以及 **边界限制等多方面** 都有角色钩子的工程Harness深度嵌合
+简单来说就是将 **一份完整的角色卡(实际比正常角色卡要缺很多东西, 此处仅为类比)** 剥离了大部分角色信息, 仅 **保留基础人设(例如姓名、外貌、以及一些基础性格设定)** 然后与一个在 **Tool Definitions** 以及 **边界限制等多方面** 都有角色钩子的工程Harness深度嵌合
 
 最终导致角色凭借Harness本身为角色补全了 *角色卡* , 同时拥有了Harness本身提供的元认知
 
-##
+---
 
 ### 关于`FeatherSlip`的通用性说明
 - 本项目为 **个人非工程化项目** 核心目标不完全是外部用户
@@ -37,7 +37,7 @@
 - `FeatherSlip` 本身**未开放自身的API** 故不可作为Agent后端 *(本身就是一个混合体为啥要开API?(好奇))*
 - 不建议在使用 `FeatherSlip` 时更换内置人设
 
-##
+---
 
 ### 如何使用 `FeatherSlip` 
 **在手动部署 `FeatherSlip` 前请确认您有一定的计算机使用基础**
@@ -45,13 +45,6 @@
   - **Release版本可直接看 `配置` 一节**
   - 安装Python **(版本大于等于3.12.x)**
   - 选择一个心仪的文件夹(例如 `D:\example\featherslip` )
-  - 创建虚拟环境 (可选)
-    - `Win+R` 打开 `运行框` 输入 `powershell`
-    - 运行以下命令: 
-        ```powershell
-        cd D:\example\featherslip
-        python -m venv FSEnv
-        ```
   - 克隆仓库
     - `Win+R` 打开 `运行框` 输入 `powershell`
     - 运行以下命令:
@@ -59,8 +52,15 @@
       cd D:\example\featherslip
       #需要安装git
       git clone https://github.com/Wafer-cell/FeatherSlip.git .
-      pip install -r requirements.txt
       ```
+  - 创建虚拟环境 (可选)
+    - `Win+R` 打开 `运行框` 输入 `powershell`
+    - 运行以下命令: 
+        ```powershell
+        cd D:\example\featherslip
+        python -m venv FSEnv
+        FSEnv\Scripts\python.exe -m pip install -r requirements.txt
+        ```
 - ### 配置
   - 打开 `D:\example\featherslip\config.yaml.example`
     - 修改配置文件:
@@ -97,7 +97,7 @@
       - 运行:
         ```powershell
         cd D:\example\featherslip
-        #运行前请确认机器已启用本地powershell脚本执行
+        Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
         .\FSEnv\Scripts\activate
         python main.py
         ```
@@ -109,7 +109,7 @@
         python main.py
         ```
 
-##
+---
 
 ### 杂谈
 - **嗯对我又忍不住写了杂谈**
