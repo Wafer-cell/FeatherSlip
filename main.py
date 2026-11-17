@@ -972,6 +972,9 @@ def context_manage(messages:list, expire_rounds:int = 8):
                     msg["content"] = "[ - 内容已过期 - ]"
                 elif content.startswith("[ptc]"):
                     msg["content"] = "[ptc] 输出已过期, 原文未保留"
+                elif content.startswith("[ida_raw]"):
+                    # 和 ptc 同理: 大段 stdout 过几轮就没用了, 留着会一路吃到窗口上限
+                    msg["content"] = "[ida_raw] 输出已过期, 原文未保留, 需要就重跑那段代码"
         elif role == "assistant":
             # tool_calls 可能是多个, 原来只看 [0], 排在后面的 ptc 永远漏压
             for tc in (msg.get("tool_calls") or []):
@@ -1113,6 +1116,164 @@ def generate_assistant(collect):
         }]
     return assistant_msg
 
+# ===== IDA 桥接 =====
+# 依赖 IDA 插件 mcp-plugin.py 起的本地 JSON-RPC 服务
+# 协议: POST http://127.0.0.1:13337/mcp
+#       {"jsonrpc":"2.0","id":n,"method":<方法名>,"params":{...}}
+# 无握手、无 session; 方法名就是插件里 @jsonrpc 装饰的函数名(共 59 个)
+IDA_RPC_URL = "http://127.0.0.1:13337/mcp"
+IDA_RPC_TIMEOUT = 240
+IDA_MAX_CHARS = 60000
+# fs_exec 是另写的插件(plugins/fs_exec.py), 只暴露 run_python, 用来跑固定方法覆盖不到
+# 的一次性任务。和上面的 13337 是两个独立服务, 互不依赖。
+IDA_EXEC_URL = "http://127.0.0.1:13338/exec"
+IDA_EXEC_TIMEOUT = 120
+IDA_TOOLS = frozenset({"ida_decompile", "ida_xrefs", "ida_functions", "ida_strings", "ida", "ida_raw"})
+_ida_rpc_seq = [0]
+
+class IDABridgeError(Exception):
+    pass
+
+def _ida_call(method: str, params: dict | None = None):
+    """向 IDA 插件发一次 JSON-RPC, 失败抛 IDABridgeError(带人话提示)"""
+    _ida_rpc_seq[0] += 1
+    payload = {"jsonrpc": "2.0", "id": _ida_rpc_seq[0],
+               "method": method, "params": params or {}}
+    try:
+        resp = requests.post(IDA_RPC_URL, json=payload, timeout=IDA_RPC_TIMEOUT)
+    except requests.exceptions.ConnectionError:
+        raise IDABridgeError(
+            "IDA 侧没有在 13337 监听。请在 IDA 里手动点 Edit -> Plugins -> MCP "
+            "(或按 Ctrl-Alt-M), 等服务起来后重试")
+    except requests.exceptions.Timeout:
+        raise IDABridgeError(
+            f"IDA 在 {IDA_RPC_TIMEOUT}s 内没有回应。大函数反编译可能要 60~90 秒, "
+            "也可能是 IDA 被模态窗口(Wait/Analysis)挡住了")
+    try:
+        data = resp.json()
+    except Exception:
+        raise IDABridgeError(f"IDA 返回了非 JSON 内容(HTTP {resp.status_code}): {resp.text[:300]}")
+    if "error" in data:
+        err = data["error"] or {}
+        raise IDABridgeError(f"IDA 报错 [{err.get('code')}]: {err.get('message')}")
+    return data.get("result")
+
+def _ida_current_ea():
+    """取当前光标所在函数的地址; 拿不到就抛错"""
+    fn = _ida_call("get_current_function")
+    if not fn:
+        raise IDABridgeError("当前光标不在任何函数里, 请显式给 address")
+    addr = fn.get("address") or fn.get("start_ea") or fn.get("start")
+    if not addr:
+        raise IDABridgeError(f"拿不到当前函数地址, 返回结构: {list(fn.keys())}")
+    return addr
+
+def _ida_str(result, limit=IDA_MAX_CHARS):
+    if isinstance(result, str):
+        text = result
+    else:
+        text = json.dumps(result, ensure_ascii=False, indent=1)
+    if len(text) > limit:
+        text = text[:limit] + f"\n...[已截断, 原文 {len(text)} 字符。需要更多请用 offset/count 分页]"
+    return text
+
+def _ida_exec(code: str, timeout: int = IDA_EXEC_TIMEOUT) -> str:
+    """把一段 IDAPython 丢给 fs_exec(13338) 执行, 返回拼好的文本。
+
+    失败抛 IDABridgeError。插件回的是 {"ok","stdout","result","error"}, 这里把三段
+    分开写清楚 —— 否则 traceback 和正常输出混成一片, 分不清是哪一半。
+    """
+    _ida_rpc_seq[0] += 1
+    payload = {"jsonrpc": "2.0", "id": _ida_rpc_seq[0],
+               "method": "run_python", "params": {"code": code}}
+    try:
+        resp = requests.post(IDA_EXEC_URL, json=payload, timeout=timeout)
+    except requests.exceptions.ConnectionError:
+        raise IDABridgeError(
+            "fs_exec 插件没有在 13338 监听。请在 IDA 里按 Ctrl-Alt-E "
+            "(或 Edit -> Plugins -> fs_exec), 等服务起来后重试")
+    except requests.exceptions.Timeout:
+        raise IDABridgeError(
+            f"fs_exec 在 {timeout}s 内没有回应。代码里大概有死循环 —— "
+            "卡住的是 IDA 的主线程, 它会一直占到代码自己跑完, 不会自己中断")
+    try:
+        data = resp.json()
+    except Exception:
+        raise IDABridgeError(f"fs_exec 返回了非 JSON 内容(HTTP {resp.status_code}): {resp.text[:300]}")
+    if "error" in data:
+        err = data["error"] or {}
+        raise IDABridgeError(f"fs_exec 报错 [{err.get('code')}]: {err.get('message')}")
+    res = data.get("result") or {}
+    parts = []
+    out = res.get("stdout") or ""
+    if out.strip():
+        parts.append("stdout:\n" + out)
+    if res.get("result") is not None:
+        val = res["result"]
+        parts.append("__result__: " + (val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)))
+    if res.get("error"):
+        parts.append("traceback:\n" + res["error"])
+    if not parts:
+        parts.append("(代码执行完毕, 没有输出。要回传值请 print, 或赋值给 __result__)")
+    return "\n\n".join(parts)
+
+
+def ida_process(collect: dict, messages: list):
+    name = collect["name"]
+    try:
+        args = json.loads(collect["params"]) if collect["params"] else {}
+    except Exception as e:
+        messages.append({"role": "tool", "tool_call_id": collect["id"],
+                         "content": f"ida 参数不是合法 JSON: {e}"})
+        return messages
+    try:
+        if name == "ida_decompile":
+            ea = args.get("address") or _ida_current_ea()
+            content = _ida_str(_ida_call("decompile_function", {"address": ea}))
+        elif name == "ida_xrefs":
+            ea = args.get("address") or _ida_current_ea()
+            content = _ida_str({"address": ea,
+                                "callers": _ida_call("get_xrefs_to", {"address": ea}),
+                                "callees": _ida_call("get_callees", {"function_address": ea})})
+        elif name == "ida_functions":
+            pat = (args.get("filter") or "").strip()
+            offset = int(args.get("offset") or 0)
+            count = int(args.get("count") or 100)
+            if pat:
+                page = _ida_call("list_functions", {"offset": 0, "count": 0})
+                # 插件的 Page 结构是 {"data": [...], "next_offset": n}, 空列表时不能靠 or 链兜底
+                items = page.get("data") if isinstance(page, dict) else page
+                items = items or []
+                low = pat.lower()
+                hit = [x for x in items
+                       if low in str(x.get("name", "")).lower()
+                       or low in str(x.get("address", "")).lower()]
+                content = _ida_str({"total": len(hit), "items": hit[offset:offset + count if count else None]})
+            else:
+                content = _ida_str(_ida_call("list_functions", {"offset": offset, "count": count}))
+        elif name == "ida_strings":
+            content = _ida_str(_ida_call("list_strings_filter",
+                                         {"offset": int(args.get("offset") or 0),
+                                          "count": int(args.get("count") or 100),
+                                          "filter": args.get("filter") or ""}))
+        elif name == "ida_raw":
+            code = args.get("code") or ""
+            if not code.strip():
+                raise IDABridgeError("ida_raw 需要 code 参数(IDAPython 代码)")
+            content = "[ida_raw] " + _ida_str(_ida_exec(code, int(args.get("timeout") or IDA_EXEC_TIMEOUT)))
+        else:  # ida: 通用兜底
+            tool = args.get("tool") or ""
+            if not tool:
+                raise IDABridgeError("ida 需要 tool 参数(例如 tool='get_metadata')")
+            content = _ida_str(_ida_call(tool, args.get("args") or {}))
+    except IDABridgeError as e:
+        content = f"IDA 调用失败: {e}"
+    except Exception as e:
+        content = f"IDA 调用异常({type(e).__name__}): {e}"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
+    return messages
+
+
 def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
     if collect["name"] == "screen_uia_get_grid":
         messages = grid_process(collect,messages)
@@ -1164,6 +1325,8 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         messages = ptc_handle(collect,messages)
     elif collect["name"] == "set_active_invoke":
         messages = handle_active_invoke(collect,messages)
+    elif collect["name"] in IDA_TOOLS:
+        messages = ida_process(collect,messages)
     else:
         messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"未知工具: {collect['name']}"})
     if utils.pause.is_set():
