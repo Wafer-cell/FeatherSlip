@@ -87,5 +87,8 @@ def customized_input(prompt:str = ""):
             else:
                 pass
 
-def global_path_root():
-    return pathlib.Path(__file__).parent.absolute() if getattr(sys,"frozen") else getattr(sys,"executable")
+def global_path_root() -> pathlib.Path:
+    # frozen 时 __file__ 落在 _MEIPASS 临时目录, 只有 sys.executable 稳定
+    if getattr(sys, "frozen", False):
+        return pathlib.Path(sys.executable).resolve().parent
+    return pathlib.Path(__file__).resolve().parent

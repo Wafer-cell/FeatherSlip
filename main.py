@@ -32,6 +32,7 @@ import typing
 import sys
 import signal
 import active_send
+import plugin
 
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -999,7 +1000,7 @@ def send():
         model=con_core["model"],
         stream=True,
         temperature=0.7,
-        tools=tool_defs.TOOLS,# type: ignore
+        tools=tool_defs.TOOLS + plugin.registry.schemas,# type: ignore
     )
 
     result = ["", "", None]
@@ -1327,6 +1328,8 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         messages = handle_active_invoke(collect,messages)
     elif collect["name"] in IDA_TOOLS:
         messages = ida_process(collect,messages)
+    elif plugin.registry.has(collect["name"]):
+        messages = plugin.registry.call(collect,messages)
     else:
         messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"未知工具: {collect['name']}"})
     if utils.pause.is_set():
@@ -1546,7 +1549,8 @@ def main():
             for line in ast.literal_eval(base64.b64decode(data).decode("utf-8")):
                 messages.append(line)
         messages.append({"role":"user","content":"[Content Restore]*上下文已从dump文件恢复*"})
-    root.debug(f"当前总tool数: {len(tool_defs.TOOLS)}")
+    plugin.load_all(notify=toaster.toast)
+    root.debug(f"当前总tool数: {len(tool_defs.TOOLS) + len(plugin.registry.schemas)}")
     os.system("cls")
     print(_useless_but_nice_splash())
     print("FeatherSlip CLI\n\n======================\n")
