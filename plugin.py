@@ -69,6 +69,9 @@ class Plugin:
 
     @property
     def prefix(self) -> str:
+        """工具名前缀。metadata 里写了 tool_prefix 就用它(允许为空), 否则用 plugin_<sha8>_。"""
+        if "tool_prefix" in self.meta:
+            return self.meta["tool_prefix"]
         return f"plugin_{self.ident[:8]}_"
 
     def __repr__(self):
@@ -97,11 +100,20 @@ class Registry:
         self.plugins = {}
         self.schemas = []
         self.handlers = {}
+        self.expire_prefixes = {}
 
     def reset(self):
         self.plugins.clear()
         self.schemas.clear()
         self.handlers.clear()
+        self.expire_prefixes.clear()
+
+    def expire_replacement(self, content: str):
+        """按插件声明的过期前缀找替换文本, 没命中返回 None。"""
+        for prefix, replacement in self.expire_prefixes.items():
+            if content.startswith(prefix):
+                return replacement
+        return None
 
     def has(self, name: str) -> bool:
         return name in self.handlers
@@ -284,6 +296,13 @@ def _collect_tools(module, plugin: Plugin):
     for name in declared:
         plugin.handlers[prefix + name] = handlers[name]
 
+    exp = getattr(module, "EXPIRE_PREFIXES", None)
+    if exp:
+        if not isinstance(exp, dict):
+            raise PluginError("EXPIRE_PREFIXES 必须是 dict[str, str]")
+        return dict(exp)
+    return {}
+
 
 # --------------------------------------------------------------------------- 单个包
 
@@ -332,7 +351,7 @@ def _load_one(zip_path: Path, notify):
     plugin.module = module
 
     try:
-        _collect_tools(module, plugin)
+        expire = _collect_tools(module, plugin)
     except PluginError:
         sys.modules.pop(f"{ident[:8]}_plugin", None)
         raise
@@ -349,6 +368,7 @@ def _load_one(zip_path: Path, notify):
     registry.plugins[stem] = plugin
     registry.schemas.extend(plugin.schemas)
     registry.handlers.update(plugin.handlers)
+    registry.expire_prefixes.update(expire)
     return plugin
 
 

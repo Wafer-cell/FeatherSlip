@@ -21,3 +21,5 @@ raw_memories
 plans
 metadata.json
 logs/
+# 插件解压缓存(可由 zip 重建)
+plugins/*/
