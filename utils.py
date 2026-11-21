@@ -6,6 +6,7 @@ import win32process
 import psutil
 import sys
 import msvcrt
+import pathlib
 
 class data:
     def __init__(self):
@@ -85,3 +86,6 @@ def customized_input(prompt:str = ""):
                 return active_send_reason.get()
             else:
                 pass
+
+def global_path_root():
+    return pathlib.Path(__file__).parent.absolute() if getattr(sys,"frozen") else getattr(sys,"executable")
