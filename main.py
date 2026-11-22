@@ -77,7 +77,7 @@ client = openai.OpenAI(api_key=con_core["key"], base_url=con_core["url"])
 
 memorizer = memory.MemoryManager(client,con_core,0)   # 会话编号在 main() 里按启动方式决定
 
-system_prompt = "RP提示词(如空则请忽略):" + con_optional["rp_prompt"] + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | 能不用emoji尽量别用, 可能会导致Terminal渲染错误 {memorizer.system_prompt_hook()} | 笔记本已在 notebook/ 启用(notebook_index / notebook_read / notebook_write): 写新笔记前先 notebook_index 看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答, 别凭印象。单条上限 16KB | " 
+system_prompt = "RP提示词(如空则请忽略):" + con_optional["rp_prompt"] + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | 能不用emoji尽量别用, 可能会导致Terminal渲染错误 {memorizer.system_prompt_hook()} | 笔记本已在 notebook/ 启用(notebook_index / notebook_read / notebook_write): 写新笔记前先 notebook_index 看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答, 别凭印象。单条上限 16KB。文档库在 notebook/library/(library_list 查有哪些文档, library_fetch 抓网页存进去), 与主索引分开, 查某个库或框架的 API 用法时先看这里再联网 | " 
 
 if os.path.exists("./engram.json"):
     with open("./engram.json","r",encoding="utf-8") as f:
@@ -633,6 +633,11 @@ def fetch_process(collect,messages:list):
         content = content[:15000] + "\n... [正文已截断]"
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"[web_module] | url: {target} | 页面标题: {title} | 页面正文(Markdown): {content}"})
     return messages
+
+# 文档库要抓网页但拿不到 con_core/json_header, 这里把抓取入口注进去。
+# 复用服务商的 fetch 接口: 它返回的就是 Markdown, 本地不必再装 HTML 解析。
+# 注意 lambda 是延迟求值, _post_tool 在上面已定义, 调用时一定存在。
+notebook.set_fetcher(lambda url: _post_tool("fetch", {"url": url}))
 
 def web_help_process(collect,messages:list):
     internal_doc = \

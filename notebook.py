@@ -35,6 +35,7 @@ import re
 import json
 import logging
 import datetime
+import urllib.parse
 
 import utils
 
@@ -43,6 +44,13 @@ log = logging.getLogger("notebook")
 MAX_BYTES = 16 * 1024
 DIRNAME = "notebook"
 INDEX_NAME = "index.json"
+
+# 文档库: notebook/library/<软件>/<slug>__<YYYYMMDD-HHMM>.md
+# 不进 index.json, 也不出现在 notebook_index 的分类列表里 —— 外来文档跟手写笔记
+# 混在一个倒序列表里, 会把后者整体挤到 limit 之外。
+LIBRARY = "library"
+LIBRARY_MAX_BYTES = 4 * 1024 * 1024
+_SLUG_BAD = re.compile(r"[^0-9A-Za-z\u4e00-\u9fff\-]+")
 
 # Windows 文件名非法字符 + 路径穿越
 BAD_CATEGORY = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
@@ -199,10 +207,13 @@ def load_index(force_rebuild=False):
 
 
 def categories():
-    """{小写: 实际目录名}。目录名本身就是真相, 不从 index 推。"""
+    """{小写: 实际目录名}。目录名本身就是真相, 不从 index 推。
+
+    library 不算分类: 它是文档库, 有自己的 <软件>/ 一层子目录, 由 library_list 管。
+    """
     out = {}
     for p in root().iterdir():
-        if p.is_dir():
+        if p.is_dir() and p.name.lower() != LIBRARY:
             out.setdefault(p.name.lower(), p.name)
     return out
 
@@ -296,6 +307,8 @@ def tool_write(args):
         return "notebook_write 需要 content"
     if BAD_CATEGORY.search(category) or category in (".", ".."):
         return f"分类名含非法字符: {category!r}"
+    if category.lower() == LIBRARY:
+        return "library 是文档库目录, 只能由 library_fetch 写入。手写笔记请换个分类。"
     if "\n" in title or "\r" in title:
         title = " ".join(title.split())
 
@@ -331,8 +344,230 @@ def tool_write(args):
             f"title: {title} | tags: {', '.join(tags) if tags else '(无)'}")
 
 
+# --------------------------------------------------------------------------- 文档库
+
+_fetcher = [None]
+
+
+def set_fetcher(fn):
+    """由 main.py 注入抓取能力: fn(url) -> (data|None, err), data 含 title/content。
+
+    注入而不是 import main: main 在模块级 import notebook, 反过来就成了环。
+    """
+    _fetcher[0] = fn
+
+
+def library_root():
+    p = root() / LIBRARY
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _slugify(text, fallback="doc"):
+    """文件名用的 slug。保留中文和横线, 其余换成横线; __ 是 slug 与时间戳的分隔符,
+    slug 里不可能出现连续下划线, 所以定位旧版本时不会误伤。"""
+    s = _SLUG_BAD.sub("-", str(text).strip().lower()).strip("-")
+    return s[:60].strip("-") or fallback
+
+
+def _slug_from_url(url):
+    parts = urllib.parse.urlsplit(url)
+    path = urllib.parse.unquote(parts.path).rstrip("/")
+    tail = path.rsplit("/", 1)[-1] if path else ""
+    if "." in tail:
+        tail = tail.rsplit(".", 1)[0]
+    return _slugify(tail or parts.netloc)
+
+
+def _clean_title(title, slug):
+    """有些文档页的 <title> 就是 API 端点本身, 拿它当标题等于没标题。"""
+    t = " ".join(str(title or "").split()).strip(" ¶\u00b6")
+    if not t or t.lower().startswith(("http://", "https://")):
+        return slug
+    return t
+
+
+def _resolve_software(name):
+    """library 下已存在的目录优先(大小写不敏感), 否则用清过非法字符的原名。"""
+    want = name.strip()
+    if not want:
+        raise ValueError("software 不能为空")
+    if BAD_CATEGORY.search(want) or want in (".", ".."):
+        raise ValueError(f"软件名含非法字符: {name!r}")
+    for d in library_root().iterdir():
+        if d.is_dir() and d.name.lower() == want.lower():
+            return d.name
+    return want
+
+
+def _atomic_write(path, payload):
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        f.write(payload)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def library_save(software, slug, url, title, content):
+    """落盘一篇文档。同一 slug 的旧版本被替换(文件名带时间戳, 不替换会越攒越多)。
+
+    返回 (path, size, replaced)。先写新的再删旧的: 中途失败最多多留一份, 不会丢。
+    """
+    cat = _resolve_software(software)
+    sw_dir = library_root() / cat
+    sw_dir.mkdir(parents=True, exist_ok=True)
+
+    now = datetime.datetime.now()
+    head = (
+        "---\n"
+        f"title: {' '.join((title or slug).split())}\n"
+        f"created: {now.strftime('%Y-%m-%d %H:%M')}\n"
+        f"source: {url}\n"
+        "---\n\n"
+    )
+    payload = (head + content.rstrip() + "\n").encode("utf-8")
+    if len(payload) > LIBRARY_MAX_BYTES:
+        raise ValueError(f"文档 {len(payload)} 字节, 超过单篇上限 {LIBRARY_MAX_BYTES}")
+
+    old = [f for f in sw_dir.glob(f"{slug}__*.md")]
+    target = sw_dir / f"{slug}__{now.strftime('%Y%m%d-%H%M')}.md"
+    _atomic_write(target, payload)
+    replaced = 0
+    for f in old:
+        if f == target:
+            continue
+        try:
+            f.unlink()
+            replaced += 1
+        except OSError:
+            pass
+    return target, len(payload), replaced
+
+
+def _library_notes(software=None):
+    base = library_root()
+    want = software.strip().lower() if software else None
+    out = []
+    for sw_dir in sorted(base.iterdir()):
+        if not sw_dir.is_dir():
+            continue
+        if want and sw_dir.name.lower() != want:
+            continue
+        for md in sorted(sw_dir.glob("*.md")):
+            try:
+                raw = md.read_bytes()
+                st = md.stat()
+            except OSError:
+                continue
+            meta, _body = _split_front_matter(raw.decode("utf-8", errors="replace"))
+            out.append({
+                "software": sw_dir.name,
+                "path": f"{LIBRARY}/{sw_dir.name}/{md.name}",
+                "title": meta.get("title") or md.stem,
+                "created": meta.get("created") or "",
+                "source": meta.get("source") or "",
+                "size": len(raw),
+                "mtime": int(st.st_mtime),
+            })
+    return out
+
+
+def tool_library_list(args):
+    software = (args.get("software") or "").strip()
+    keyword = (args.get("keyword") or "").strip().lower()
+    try:
+        limit = int(args.get("limit") or 60)
+    except (TypeError, ValueError):
+        limit = 60
+
+    notes = _library_notes(software or None)
+    if keyword:
+        notes = [e for e in notes
+                 if keyword in (e["title"] + " " + e["source"] + " " + e["path"]).lower()]
+
+    if not software:
+        agg = {}
+        for e in notes:
+            a = agg.setdefault(e["software"], {"n": 0, "last": ""})
+            a["n"] += 1
+            a["last"] = max(a["last"], e["created"])
+        if not agg:
+            return "library 还是空的。用 library_fetch(url, software) 抓一份文档进来。"
+        lines = [f"library: {len(agg)} 个软件, {len(notes)} 篇文档"]
+        for name in sorted(agg):
+            lines.append(f"- {name}  {agg[name]['n']} 篇, 最近 {agg[name]['last'] or '?'}")
+        lines.append("要看某个软件下的文档, 再调一次并带上 software。")
+        return "\n".join(lines)
+
+    if not notes:
+        dirs = sorted(d.name for d in library_root().iterdir() if d.is_dir())
+        return f"{software!r} 下没有匹配的文档。library 里现有: {dirs if dirs else '(空)'}"
+
+    notes.sort(key=lambda e: (e["created"], e["path"]), reverse=True)
+    shown = notes[:limit]
+    lines = [f"[{notes[0]['software']}] 命中 {len(notes)} 篇"
+             + (f", 显示最近 {len(shown)} 篇" if len(notes) > len(shown) else "")]
+    for e in shown:
+        lines.append(f"- {e['title']} | {e['created'] or '?'} | {e['size']}B | {e['path']}")
+        if e["source"]:
+            lines.append(f"    {e['source']}")
+    return "\n".join(lines)
+
+
+def tool_library_fetch(args):
+    url = (args.get("url") or "").strip()
+    software = (args.get("software") or "").strip()
+    name = (args.get("name") or "").strip()
+
+    if not url:
+        return "library_fetch 需要 url"
+    if not software:
+        return "library_fetch 需要 software(这份文档属于哪个软件, 例如 python / numpy)。留空会让文档散掉。"
+    if len(url) > 8192:
+        return f"url 太长({len(url)} 字符), 接口上限 8192"
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return f"url 必须是带 host 的 http/https 地址: {url!r}"
+    if _fetcher[0] is None:
+        return "抓取能力未注入(set_fetcher 没被调用), 这是接线问题, 不是参数问题"
+    try:
+        _resolve_software(software)      # 先校验目录名, 免得抓完一整篇才发现软件名非法
+    except ValueError as e:
+        return str(e)
+
+    try:
+        data, err = _fetcher[0](url)
+    except Exception as e:
+        return f"抓取异常({type(e).__name__}): {e}"
+    if data is None:
+        return f"抓取失败: {err}"
+    if not isinstance(data, dict):
+        return f"抓取 {url} 返回了意外结构: {str(data)[:200]}"
+
+    content = data.get("content") or ""
+    if not content.strip():
+        return f"抓取 {url} 成功, 但正文为空(可能是纯图页面或需要登录)"
+
+    slug = _slugify(name, "") if name else _slug_from_url(url)
+    title = _clean_title(data.get("title"), slug)
+    try:
+        path, size, replaced = library_save(software, slug, url, title, content)
+    except ValueError as e:
+        return str(e)
+    except OSError as e:
+        return f"写入失败: {e}"
+
+    rel = path.relative_to(root()).as_posix()
+    extra = f", 替换了 {replaced} 份旧版本" if replaced else ""
+    return (f"已保存 notebook/{rel}\n"
+            f"title: {title or '(无)'} | {size} 字节 | software: {path.parent.name}{extra}")
+
+
 HANDLERS = {
     "notebook_index": tool_index,
     "notebook_read": tool_read,
     "notebook_write": tool_write,
+    "library_list": tool_library_list,
+    "library_fetch": tool_library_fetch,
 }

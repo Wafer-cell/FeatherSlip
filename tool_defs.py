@@ -567,5 +567,54 @@ TOOLS = [
                 "required":["title","content"]
             }
         }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"library_list",
+            "description":"查看文档库 notebook/library/。不带 software 时列出有哪些软件、各多少篇、最近更新时间; 带 software 时列出该软件下每篇文档的标题/时间/路径/来源 URL。查某个库或框架的 API 用法时, 先看这里有没有存过, 没有再去联网。",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "software":{
+                        "type":"string",
+                        "description":"软件名(目录名), 留空=只看有哪些软件"
+                    },
+                    "keyword":{
+                        "type":"string",
+                        "description":"关键词, 匹配标题/来源URL/路径, 不区分大小写"
+                    },
+                    "limit":{
+                        "type":"integer",
+                        "description":"指定 software 时最多显示几篇(默认60, 按时间倒序)"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"library_fetch",
+            "description":"抓一个网页并作为文档存进 notebook/library/<software>/。走服务商那边的 fetch 接口(返回 Markdown), 正文完整落盘, 不进上下文。同一个 name 重复抓会替换旧版本。列表用 library_list。",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "url":{
+                        "type":"string",
+                        "description":"要抓取的 http/https 地址"
+                    },
+                    "software":{
+                        "type":"string",
+                        "description":"这份文档属于哪个软件/库, 决定存在 library/<software>/ 下, 例如 python / numpy / deepseek-api"
+                    },
+                    "name":{
+                        "type":"string",
+                        "description":"可选, 文件名 slug(不带时间戳)。留空则从 URL 末段推断, 例如 asyncio-task"
+                    }
+                },
+                "required":["url","software"]
+            }
+        }
     }
 ]
