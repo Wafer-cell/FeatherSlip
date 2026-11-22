@@ -3,7 +3,6 @@
 插件包约定
 ----------
 plugins/<stem>.zip
-    内容允许带一层外层目录(打包习惯), 加载时会自动剥掉;
     zip 内部必须包含:
         metadata.txt        每行 "key: value", 必填 sha256 / title / version
         plugin.py           插件本体
@@ -12,19 +11,37 @@ plugins/<stem>.zip
         requirements.txt    pip 导出的格式, 只做检查, 不会自动安装
         payloads/           资源目录
 
-metadata.txt 的 sha256 是 **plugin.py 的字节摘要**(64 位小写 hex)。
+    所有条目都落在同一个顶层目录下时(例如把 ida/ 整个文件夹压进 zip),
+    这层目录会被剥掉; 混有根级条目时不做剥离。
+
+metadata.txt 的 sha256 是 **plugin.py 的字节摘要**(64 位小写十六进制),
+同时充当这个插件的 identity:
+
+    缓存落盘        plugins/<stem>/plugin.py        (文件名不变, 目录名即插件名)
+    模块名          plugin_<sha256 全 64 位>        (保证 sys.modules 里唯一)
+    工具名前缀      默认 plugin_<sha 前 8 位>_, 可用 metadata 的 tool_prefix 覆盖;
+                    tool_prefix 写成空值即为"不加前缀、工具名原样"
+
 校验在解压之前完成: 直接从 zip 里读出 plugin.py 算哈希, 不符则整个包拒绝加载,
 一个字节都不会落到磁盘上。
 
 plugin.py 里必须定义:
-    TOOLS     list[dict]   OpenAI function schema, 其中的 name 写"不含前缀的原名"
+    TOOLS     list[dict]   OpenAI function schema, name 写"不含前缀的原名"
     HANDLERS  dict[str, Callable[[dict, list], list]]   key 与 TOOLS 的 name 一一对应
 
 可选:
     PLUGIN_INIT(API)       加载成功后调用一次
+    EXPIRE_PREFIXES        dict[str, str], 该插件工具输出过期时用的替换文本,
+                           加载时并进 registry.expire_prefixes, 由主程序查表
 
-加载完成后, 每个工具名会被重命名为 plugin_<sha前8位>_<原名>,
-schema 并入 registry.schemas, handler 并入 registry.handlers。
+加载器会把 API 对象挂到模块的全局名 API 上:
+    API.stem / API.ident / API.meta / API.log
+    API.root        本插件的缓存目录 Path
+    API.payloads    == API.root / "payloads"
+
+缓存命中判断只看 plugins/<stem>/plugin.py 的字节哈希: 只改了 payloads/ 或
+metadata.txt 而没有改动 plugin.py 的包, 缓存不会重建, 需要手删 plugins/<stem>/,
+或者动一下 plugin.py 让哈希变化。
 """
 
 import os
@@ -324,36 +341,33 @@ def _load_one(zip_path: Path, notify):
         if actual != ident:
             raise PluginError(f"plugin.py 哈希不符 (清单 {ident[:12]}… / 实际 {actual[:12]}…)")
 
-        target_py = cache / f"{ident}_plugin.py"
+        target_py = cache / "plugin.py"
         if not (target_py.is_file() and hashlib.sha256(target_py.read_bytes()).hexdigest() == ident):
             if cache.exists():
                 shutil.rmtree(cache, ignore_errors=True)
             cache.mkdir(parents=True, exist_ok=True)
             _extract(pkg, prefix, cache)
 
-    # 缓存目录里既然已经有同内容的 {ident}_plugin.py, 就不必再从 zip 覆盖一遍
-    target_py = cache / f"{ident}_plugin.py"
-    source_py = cache / "plugin.py"
+    # 缓存里 plugin.py 的字节必须与清单哈希一致, 否则当脏缓存重建之前就该发现
+    target_py = cache / "plugin.py"
     if not target_py.is_file():
-        if not source_py.is_file():
-            raise PluginError("解压后缺少 plugin.py")
-        source_py.rename(target_py)
-    elif source_py.is_file():
-        if hashlib.sha256(source_py.read_bytes()).hexdigest() == ident:
-            source_py.unlink()
+        raise PluginError("解压后缺少 plugin.py")
+    if hashlib.sha256(target_py.read_bytes()).hexdigest() != ident:
+        raise PluginError("缓存里的 plugin.py 与清单哈希不符")
 
     problems = _check_requirements(cache)
     if problems:
         raise PluginError("依赖不满足: " + "; ".join(problems))
 
     plugin = Plugin(stem, ident, meta, cache)
-    module = _load_module(target_py, f"{ident[:8]}_plugin", API(plugin))
+    module_name = f"plugin_{ident}"
+    module = _load_module(target_py, module_name, API(plugin))
     plugin.module = module
 
     try:
         expire = _collect_tools(module, plugin)
     except PluginError:
-        sys.modules.pop(f"{ident[:8]}_plugin", None)
+        sys.modules.pop(module_name, None)
         raise
 
     hook = getattr(module, "PLUGIN_INIT", None)
@@ -362,7 +376,7 @@ def _load_one(zip_path: Path, notify):
 
     clashes = [name for name in plugin.handlers if name in registry.handlers]
     if clashes:
-        sys.modules.pop(f"{ident[:8]}_plugin", None)
+        sys.modules.pop(module_name, None)
         raise PluginError(f"工具名与已加载插件冲突: {clashes}")
 
     registry.plugins[stem] = plugin
