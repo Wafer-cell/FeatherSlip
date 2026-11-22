@@ -286,6 +286,9 @@ def dump_path(tag: str = "") -> str:
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     return os.path.join(BASE_DIR, f"Naloxone_{tag}{stamp}.drug")
 
+def restart_dump():
+    """放重启用的dump"""
+    return os.path.join(BASE_DIR,"Naloxone_restart.drug")
 
 _EMERGENCY_GUARD = threading.Lock()
 _EMERGENCY_FIRED = False
@@ -1189,6 +1192,7 @@ COMMAND_HELP = (
     ("/clear", "清空除 system 外的历史, 加 --yes 生效"),
     ("/stop", "清除打断标志"),
     ("/exit", "退出, 本次不写 dump"),
+    ("/restart", "重启FeatherSlip, 会自动恢复上下文"),
 )
 
 
@@ -1250,6 +1254,19 @@ def command_dispatcher(command:str) -> str:
         messages.clear()
         messages.extend(kept)
         say(f"已清空, 保留 {len(kept)} 条 system")
+        return "consumed"
+
+    if com == "restart":
+        path = restart_dump()
+        try:
+            write_dump(messages,path)
+            say("备份已生成, FeatherSlip即将重启")
+            payload = {"fs_path":utils.global_runable()}
+            res = requests.post(f"{SHELL_WORKER_URL}/restart_fs",json=payload,timeout=15)
+            if res.status_code != 200:
+                raise ConnectionError(f"返回码: {res.status_code}")
+        except Exception as e:
+            say(f"发生错误: {e}")
         return "consumed"
 
     if com == "stop":
@@ -1349,7 +1366,7 @@ def shell_worker_shutdown():
     except Exception as e:
         root.exception(f"请求 shell_worker 退出失败: {e}")
         return f"kill failed: {e}"
-    root.info(f"已请求 shell_worker 退出({level}), 返回 {res.status_code}, 它将在5s后自行结束")
+    root.info(f"已请求 shell_worker 退出({level}), 返回 {res.status_code}, 它将在3s后自行结束")
     return f"kill sent: {level}"
 
 

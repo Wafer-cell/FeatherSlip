@@ -92,3 +92,8 @@ def global_path_root() -> pathlib.Path:
     if getattr(sys, "frozen", False):
         return pathlib.Path(sys.executable).resolve().parent
     return pathlib.Path(__file__).resolve().parent
+
+def global_runable() -> list:
+    if getattr(sys, "frozen", False):
+        return [str(pathlib.Path(sys.executable).resolve())]
+    return [str(pathlib.Path(__file__).resolve().parent),"main.py"]

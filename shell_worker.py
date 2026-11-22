@@ -1,4 +1,5 @@
 import flask
+import werkzeug.serving as wserve
 import ctypes
 import ctypes.wintypes as wt
 import subprocess
@@ -6,6 +7,8 @@ import logging
 import os
 import time 
 import threading
+import pathlib
+import ast
 
 log = logging.getLogger("high worker")
 worker = flask.Flask(__name__)
@@ -16,7 +19,8 @@ SECURITY_MANDATORY_LOW_RID = 0x1000
 SECURITY_MANDATORY_MEDIUM_RID = 0x2000
 SECURITY_MANDATORY_HIGH_RID = 0x3000
 SECURITY_MANDATORY_SYSTEM_RID = 0x4000
-
+restart_request = False
+fs_path = []
 
 class SID_AND_ATTRIBUTES(ctypes.Structure):
     _fields_ = [
@@ -179,15 +183,34 @@ def run():
     log.debug(f"执行输出: ({code}, {out[:500]!r}, {err[:500]!r})")
     return _reply(code, out, err)
 
+@worker.route("/restart_fs", methods=["POST"])
+def restart_fs():
+    global restart_request,fs_path
+    restart_request = True
+    input_data = flask.request.args.get("fs_path")
+    if input_data is None:
+        return _reply(400,"","illegal arg")
+    fs_path = ast.literal_eval(input_data)
+    return _reply(200,"request accept","")
+
 def _killer():
-    time.sleep(5)
-    os._exit(0)
+    time.sleep(3)
+    ws.shutdown()
 
 @worker.route("/kill")
 def killer():
     thread = threading.Thread(target=_killer,daemon=True)
     thread.start()
-    return "ok"
+    return "closed"
 
 if __name__ == "__main__":
-    worker.run("127.0.0.1",port=10721,debug=False)
+    ws = wserve.make_server(host="127.0.0.1",port=10721,app=worker)
+    log.debug("shell worker实例建立")
+    ws.serve_forever()
+    if restart_request:
+        log.info("shell worker已退出")
+        cmd = ["powershell.exe"]
+        cmd.extend(fs_path)
+        cmd.extend(["--Naloxone",str(pathlib.Path(fs_path[0]).parent.joinpath("./Naloxone_restart.drug"))])
+        subprocess.Popen(cmd,shell=True)
+    
