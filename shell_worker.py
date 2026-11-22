@@ -9,6 +9,7 @@ import time
 import threading
 import pathlib
 import ast
+import base64
 
 log = logging.getLogger("high worker")
 
@@ -435,8 +436,13 @@ if __name__ == "__main__":
         launched = False
         try:
             # 优先: 在当前 Windows Terminal 窗口里加一个标签页
-            inner = subprocess.list2cmdline(fs_path)
-            wt_cmd = 'wt.exe -w 0 new-tab --title FeatherSlip -d "{}" {}'.format(cwd, inner)
+            # 外面套一层 powershell -NoExit: 页里得有个宿主 shell, 否则新实例一退,
+            # 这一页连同 scrollback 一起被带走。用 -EncodedCommand 是为了绕开
+            # 引号的两层解析(wt 解析一遍, powershell 再解析一遍)。
+            ps_args = " ".join("'" + str(a).replace("'", "''") + "'" for a in fs_path)
+            encoded = base64.b64encode(f"& {ps_args}".encode("utf-16-le")).decode("ascii")
+            wt_cmd = ('wt.exe -w 0 new-tab --title FeatherSlip -d "{}" '
+                      'powershell.exe -NoProfile -NoExit -EncodedCommand {}').format(cwd, encoded)
             launched = spawn_detached(wt_cmd, cwd)
         except Exception:
             log.exception("经 Windows Terminal 拉起失败")
