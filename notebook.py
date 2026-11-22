@@ -1,0 +1,338 @@
+"""FeatherSlip 的笔记本。
+
+和 engram 的分工
+----------------
+engram   常驻 system prompt, 每条都会被读到 —— 只放"错了会出事"的东西。
+notebook 不常驻, 只有 index 的目录会进上下文 —— 放"可能有用"的杂项。
+
+结构
+----
+    notebook/
+        index.json                    缓存, 可重建, 不是真相
+        IDA/20261122-01.md
+        food/20261122-02.md
+
+    单个 md:
+        ---
+        title: 那天 get_input_file_path 返回了错值
+        created: 2026-11-22 14:05
+        tags: IDA, 主线程
+        ---
+
+        正文
+
+规则
+----
+- 文件名 YYYYMMDD-NN.md, NN 在同一个分类内当日自增。
+- 分类目录名就是真相。大小写冲突时归到已存在的那个(写 ida 而 IDA 已存在 -> 用 IDA),
+  这样不会长出 IDA / ida / Ida 三个目录。
+- 单条笔记上限 16 KB(utf-8 字节, 含 front matter)。超了直接拒绝并让调用方拆分。
+- index.json 每次读取时与磁盘比对, 有任何不一致就整份重建。删了也能自己长回来。
+"""
+
+import os
+import re
+import json
+import logging
+import datetime
+
+import utils
+
+log = logging.getLogger("notebook")
+
+MAX_BYTES = 16 * 1024
+DIRNAME = "notebook"
+INDEX_NAME = "index.json"
+
+# Windows 文件名非法字符 + 路径穿越
+BAD_CATEGORY = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+NAME_RE = re.compile(r"^(\d{8})-(\d+)\.md$")
+
+
+def root():
+    p = utils.global_path_root() / DIRNAME
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def index_path():
+    return root() / INDEX_NAME
+
+
+# --------------------------------------------------------------------------- front matter
+
+def _split_front_matter(text):
+    """返回 (meta:dict, body:str)。没有合法 front matter 时 meta 为空字典。"""
+    if not text.startswith("---\n") and not text.startswith("---\r\n"):
+        return {}, text
+    body_start = None
+    pos = 0
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return {}, text
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            body_start = i + 1
+            break
+    if body_start is None:
+        return {}, text
+    meta = {}
+    for line in lines[1:body_start - 1]:
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        meta[key.strip().lower()] = value.strip()
+    return meta, "".join(lines[body_start:])
+
+
+def _render_front_matter(title, tags, created):
+    tag_text = ", ".join(tags) if tags else ""
+    return f"---\ntitle: {title}\ncreated: {created}\ntags: {tag_text}\n---\n\n"
+
+
+def _parse_tags(raw):
+    if not raw:
+        return []
+    return [t.strip() for t in raw.replace("，", ",").split(",") if t.strip()]
+
+
+# --------------------------------------------------------------------------- 扫描 / 索引
+
+def _iter_notes():
+    base = root()
+    for cat_dir in sorted(base.iterdir()):
+        if not cat_dir.is_dir():
+            continue
+        for md in sorted(cat_dir.glob("*.md")):
+            yield cat_dir.name, md
+
+
+def _entry_from_file(category, path):
+    try:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8", errors="replace")
+    except OSError as e:
+        log.warning("读不了 %s: %s", path, e)
+        return None
+    meta, body = _split_front_matter(text)
+    title = meta.get("title") or path.stem
+    return {
+        "path": f"{category}/{path.name}",
+        "category": category,
+        "title": title,
+        "created": meta.get("created") or "",
+        "tags": _parse_tags(meta.get("tags")),
+        "size": len(raw),
+        "mtime": int(path.stat().st_mtime),
+        "summary": _summarize(body),
+    }
+
+
+def _summarize(body, limit=120):
+    """从正文首段薅一句摘要, 索引里只看标题经常分不出哪条相关。"""
+    for block in re.split(r"\n\s*\n", body.strip()):
+        s = " ".join(block.split())
+        if not s or s.startswith("#") or s.startswith("```"):
+            continue
+        s = s.lstrip("#> -*\t")
+        if s:
+            return s[:limit] + ("…" if len(s) > limit else "")
+    return ""
+
+
+def scan():
+    """扫磁盘, 返回 entries 列表。坏文件跳过, 不抛异常。"""
+    entries = []
+    for category, path in _iter_notes():
+        e = _entry_from_file(category, path)
+        if e:
+            entries.append(e)
+    return entries
+
+
+def _rebuild(reason=""):
+    entries = scan()
+    payload = {
+        "generated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "count": len(entries),
+        "entries": entries,
+    }
+    tmp = index_path().with_suffix(".json.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, index_path())
+    except OSError as e:
+        log.warning("写 index.json 失败(不影响阅读): %s", e)
+    if reason:
+        log.info("笔记本索引已重建: %s, %d 条", reason, len(entries))
+    return entries
+
+
+def load_index(force_rebuild=False):
+    """读 index.json; 与磁盘对不上就重建。index 只是缓存, 丢了无所谓。"""
+    if force_rebuild:
+        return _rebuild("手动")
+    try:
+        with open(index_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        entries = data.get("entries") or []
+    except (OSError, ValueError):
+        return _rebuild("首次/索引损坏")
+    if not isinstance(entries, list):
+        return _rebuild("结构不对")
+
+    # 比对: 条数、路径集合、每条的 size+mtime —— 任何一样对不上就整份重建。
+    on_disk = {}
+    for category, path in _iter_notes():
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        on_disk[f"{category}/{path.name}"] = (st.st_size, int(st.st_mtime))
+    known = {e.get("path"): (e.get("size"), e.get("mtime")) for e in entries if isinstance(e, dict)}
+    if known != on_disk:
+        return _rebuild(f"磁盘有 {len(on_disk)} 条, 索引有 {len(known)} 条")
+    return entries
+
+
+def categories():
+    """{小写: 实际目录名}。目录名本身就是真相, 不从 index 推。"""
+    out = {}
+    for p in root().iterdir():
+        if p.is_dir():
+            out.setdefault(p.name.lower(), p.name)
+    return out
+
+
+def resolve_category(name):
+    cmap = categories()
+    low = name.strip().lower()
+    if low in cmap:
+        return cmap[low]
+    return None
+
+
+def _next_seq(cat_dir, stamp):
+    mx = 0
+    if cat_dir.is_dir():
+        for p in cat_dir.glob(f"{stamp}-*.md"):
+            m = NAME_RE.match(p.name)
+            if m and m.group(1) == stamp:
+                mx = max(mx, int(m.group(2)))
+    return mx + 1
+
+
+# --------------------------------------------------------------------------- 工具
+
+def tool_index(args):
+    category = (args.get("category") or "").strip()
+    keyword = (args.get("keyword") or "").strip().lower()
+    limit = int(args.get("limit") or 40)
+
+    entries = load_index()
+    if category:
+        real = resolve_category(category)
+        if real is None:
+            cats = sorted(categories().values())
+            return f"分类 {category!r} 不存在。现有分类: {cats if cats else '(空)'}"
+        entries = [e for e in entries if e["category"] == real]
+    if keyword:
+        def hit(e):
+            blob = (e.get("title", "") + " " + " ".join(e.get("tags") or [])
+                    + " " + e.get("summary", "") + " " + e["path"]).lower()
+            return keyword in blob
+        entries = [e for e in entries if hit(e)]
+
+    if not entries:
+        cats = sorted(categories().values())
+        return (f"笔记本里没有匹配的条目(共 {len(categories())} 个分类: {cats if cats else '(空)'})。"
+                f"要新建就用 notebook_write。")
+
+    entries = sorted(entries, key=lambda e: (e.get("created") or "", e["path"]), reverse=True)
+    shown = entries[:limit]
+    lines = [f"笔记本索引: 命中 {len(entries)} 条" + (f", 显示最近 {len(shown)} 条" if len(entries) > len(shown) else "")]
+    for e in shown:
+        tags = ("  #" + " #".join(e["tags"])) if e.get("tags") else ""
+        lines.append(f"- [{e['category']}] {e['title']} | {e.get('created') or '?'} | {e['size']}B | {e['path']}{tags}")
+        if e.get("summary"):
+            lines.append(f"    {e['summary']}")
+    return "\n".join(lines)
+
+
+def tool_read(args):
+    rel = (args.get("path") or "").strip().replace("\\", "/")
+    if not rel:
+        return "notebook_read 需要 path, 例如 IDA/20261122-01.md"
+    # 只允许读 notebook 目录内的 .md
+    base = root().resolve()
+    target = (base / rel).resolve()
+    if base != target and base not in target.parents:
+        return f"非法路径: {rel}"
+    if target.suffix.lower() != ".md":
+        return f"只读 .md: {rel}"
+    if not target.is_file():
+        return f"文件不存在: {rel}。先用 notebook_index 看看有哪些。"
+    try:
+        text = target.read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        return f"读取失败: {e}"
+    return text
+
+
+def tool_write(args):
+    title = (args.get("title") or "").strip()
+    content = args.get("content") or ""
+    category = (args.get("category") or "").strip() or "misc"
+    tags = args.get("tags") or []
+    if isinstance(tags, str):
+        tags = _parse_tags(tags)
+
+    if not title:
+        return "notebook_write 需要 title"
+    if not content.strip():
+        return "notebook_write 需要 content"
+    if BAD_CATEGORY.search(category) or category in (".", ".."):
+        return f"分类名含非法字符: {category!r}"
+    if "\n" in title or "\r" in title:
+        title = " ".join(title.split())
+
+    real_cat = resolve_category(category) or category
+    created = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    stamp = datetime.datetime.now().strftime("%Y%m%d")
+
+    cat_dir = root() / real_cat
+    cat_dir.mkdir(parents=True, exist_ok=True)
+    seq = _next_seq(cat_dir, stamp)
+    fname = f"{stamp}-{seq:02d}.md"
+    target = cat_dir / fname
+
+    body = _render_front_matter(title, tags, created) + content.rstrip() + "\n"
+    payload = body.encode("utf-8")
+    if len(payload) > MAX_BYTES:
+        return (f"笔记 {len(payload)} 字节, 超过上限 {MAX_BYTES}。\n"
+                f"请拆成几条写(每条一个主题, title 各自独立), 或者把细节压到正文里最要紧的部分。")
+
+    tmp = target.with_suffix(".md.tmp")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, target)
+    except OSError as e:
+        return f"写入失败: {e}"
+
+    load_index(force_rebuild=True)
+    ren = f"(分类名已归到已有的 {real_cat})" if real_cat != category else ""
+    return (f"已写入 notebook/{real_cat}/{fname} ({len(payload)} 字节){ren}\n"
+            f"title: {title} | tags: {', '.join(tags) if tags else '(无)'}")
+
+
+HANDLERS = {
+    "notebook_index": tool_index,
+    "notebook_read": tool_read,
+    "notebook_write": tool_write,
+}

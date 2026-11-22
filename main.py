@@ -33,6 +33,7 @@ import sys
 import signal
 import active_send
 import plugin
+import notebook
 
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -76,7 +77,7 @@ client = openai.OpenAI(api_key=con_core["key"], base_url=con_core["url"])
 
 memorizer = memory.MemoryManager(client,con_core,0)   # 会话编号在 main() 里按启动方式决定
 
-system_prompt = "RP提示词(如空则请忽略):" + con_optional["rp_prompt"] + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | 能不用emoji尽量别用, 可能会导致Terminal渲染错误 {memorizer.system_prompt_hook()} | " 
+system_prompt = "RP提示词(如空则请忽略):" + con_optional["rp_prompt"] + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | 能不用emoji尽量别用, 可能会导致Terminal渲染错误 {memorizer.system_prompt_hook()} | 笔记本已在 notebook/ 启用(notebook_index / notebook_read / notebook_write): 写新笔记前先 notebook_index 看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答, 别凭印象。单条上限 16KB | " 
 
 if os.path.exists("./engram.json"):
     with open("./engram.json","r",encoding="utf-8") as f:
@@ -1127,6 +1128,21 @@ def generate_assistant(collect):
         }]
     return assistant_msg
 
+def notebook_process(collect, messages:list):
+    """笔记本工具。异常一律变成 tool 消息, 不让一条坏笔记把整轮打断。"""
+    name = collect["name"]
+    try:
+        params = json.loads(collect["params"] or "{}")
+        if not isinstance(params, dict):
+            raise ValueError("参数必须是 JSON 对象")
+        content = notebook.HANDLERS[name](params)
+    except Exception as e:
+        root.exception(f"笔记本工具 {name} 失败: {e}")
+        content = f"笔记本工具 {name} 执行异常({type(e).__name__}): {e}"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
+    return messages
+
+
 def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
     if collect["name"] == "screen_uia_get_grid":
         messages = grid_process(collect,messages)
@@ -1176,6 +1192,8 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         messages = web_help_process(collect,messages)
     elif collect["name"] == "ptc":
         messages = ptc_handle(collect,messages)
+    elif collect["name"] in notebook.HANDLERS:
+        messages = notebook_process(collect,messages)
     elif collect["name"] == "set_active_invoke":
         messages = handle_active_invoke(collect,messages)
     elif plugin.registry.has(collect["name"]):

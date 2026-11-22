@@ -496,4 +496,76 @@ TOOLS = [
             }
         }
     }
+    ,
+    {
+        "type":"function",
+        "function":{
+            "name":"notebook_index",
+            "description":"查看笔记本目录(不返回正文)。category 按分类过滤, keyword 在标题/标签/摘要/路径里做不区分大小写的子串匹配。写新笔记前先看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答。",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "category":{
+                        "type":"string",
+                        "description":"分类名(目录名), 留空=全部"
+                    },
+                    "keyword":{
+                        "type":"string",
+                        "description":"关键词子串, 匹配标题/标签/摘要/路径"
+                    },
+                    "limit":{
+                        "type":"integer",
+                        "description":"最多显示几条(默认40, 按时间倒序)"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"notebook_read",
+            "description":"读一条笔记本的全文。path 取自 notebook_index 的输出, 形如 IDA/20261122-01.md",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "path":{
+                        "type":"string",
+                        "description":"相对 notebook/ 的路径, 例如 IDA/20261122-01.md"
+                    }
+                },
+                "required":["path"]
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"notebook_write",
+            "description":"新建一条笔记并更新索引。单条上限 16KB(utf-8 字节), 超了会被拒绝, 需要拆成几条。分类不存在时会自动创建; 分类名大小写与已有目录冲突时归到已有的那个。",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "title":{
+                        "type":"string",
+                        "description":"标题, 一句话说清这条记的是什么(会出现在索引里, 决定以后能不能被找到)"
+                    },
+                    "content":{
+                        "type":"string",
+                        "description":"正文, markdown。写细节、命令行、路径、结论"
+                    },
+                    "category":{
+                        "type":"string",
+                        "description":"分类/目录名, 例如 IDA、food、foolish times。留空则用 misc"
+                    },
+                    "tags":{
+                        "type":"array",
+                        "items":{"type":"string"},
+                        "description":"可选标签, 便于跨分类检索"
+                    }
+                },
+                "required":["title","content"]
+            }
+        }
+    }
 ]
