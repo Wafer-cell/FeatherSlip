@@ -94,6 +94,12 @@ def global_path_root() -> pathlib.Path:
     return pathlib.Path(__file__).resolve().parent
 
 def global_runable() -> list:
+    """重启 FeatherSlip 要用的命令行(不含 --Naloxone 与 dump 路径)。
+
+    非 frozen 必须把解释器带上: 项目目录本身不是可执行文件,
+    拿它当命令名只会得到 PowerShell 的"无法识别为 cmdlet"。
+    """
+    exe = str(pathlib.Path(sys.executable).resolve())
     if getattr(sys, "frozen", False):
-        return [str(pathlib.Path(sys.executable).resolve())]
-    return [str(pathlib.Path(__file__).resolve().parent),"main.py"]
+        return [exe]
+    return [exe, "main.py"]

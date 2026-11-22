@@ -55,6 +55,10 @@ tokenizer = tiktoken.get_encoding("o200k_base")
 SHELL_WORKER_PORT = 10721
 SHELL_WORKER_URL = f"http://127.0.0.1:{SHELL_WORKER_PORT}"
 
+# /restart 已经交给 worker 去拉起新实例时为真: 这时不能再走 shell_worker_shutdown(),
+# 否则旧进程会把刚要重启的那个 worker 也一起关掉
+_RESTARTING = False
+
 root.info("分词器已加载")
 if os.path.exists("./config.yaml"):
     with open("./config.yaml", "r", encoding="utf-8") as f:
@@ -1203,6 +1207,7 @@ def command_dispatcher(command:str) -> str:
          exit     -> 退出主循环(不写 dump)
          skip     -> 不算命令, 按普通输入交给模型
     """
+    global _RESTARTING
     body = command[1:].strip()
     if not body:
         return "skip"
@@ -1259,15 +1264,31 @@ def command_dispatcher(command:str) -> str:
     if com == "restart":
         path = restart_dump()
         try:
-            write_dump(messages,path)
-            say("备份已生成, FeatherSlip即将重启")
-            payload = {"fs_path":utils.global_runable()}
-            res = requests.post(f"{SHELL_WORKER_URL}/restart_fs",json=payload,timeout=15)
-            if res.status_code != 200:
-                raise ConnectionError(f"返回码: {res.status_code}")
+            write_dump(messages, path)
         except Exception as e:
-            say(f"发生错误: {e}")
-        return "consumed"
+            say(f"写入失败, 取消重启: {e}")
+            return "consumed"
+        payload = {"fs_path": utils.global_runable(),
+                   "dump": path,
+                   "cwd": BASE_DIR}
+        try:
+            res = requests.post(f"{SHELL_WORKER_URL}/restart_fs",
+                                json=payload, timeout=15)
+        except Exception as e:
+            say(f"重启请求失败: {e}")
+            say(f"纳洛酮已留在 {os.path.basename(path)}, 可以手动起")
+            return "consumed"
+        try:
+            accepted = res.status_code == 200 and bool(res.json().get("ok"))
+        except Exception:
+            accepted = False
+        if not accepted:
+            say(f"重启请求被拒: {res.status_code} {res.text.strip()[:200]}")
+            say(f"纳洛酮已留在 {os.path.basename(path)}, 可以手动起")
+            return "consumed"
+        _RESTARTING = True
+        say("备份已生成, FeatherSlip 即将重启")
+        return "restart"
 
     if com == "stop":
         was = utils.pause.is_set()
@@ -1441,6 +1462,9 @@ def main():
                     if verdict == "exit":
                         root.debug(f"full messages: {str(messages)}")
                         root.info("已通过 /exit 退出")
+                    if verdict == "restart":
+                        root.debug(f"full messages: {str(messages)}")
+                        root.info("已通过 /restart 重启, worker 会拉起新实例")
                         break
                     if verdict == "consumed":
                         utils.backend_ready.set()
@@ -1502,7 +1526,10 @@ def main():
             root.exception("崩溃落盘失败")
         raise
     finally:
-        shell_worker_shutdown()
+        if _RESTARTING:
+            root.info("重启中, 不关闭 shell_worker(由它负责拉起新实例)")
+        else:
+            shell_worker_shutdown()
         root.info("FeatherSlip已退出")
 
 if __name__ == "__main__":
