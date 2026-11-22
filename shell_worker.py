@@ -294,6 +294,127 @@ def _killer(delay: float = 3.0):
         log.exception("shutdown 失败")
 
 
+# ------------------------------------------------------------------ 以小权限拉起新实例
+
+class _STARTUPINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cb", wt.DWORD), ("lpReserved", wt.LPWSTR), ("lpDesktop", wt.LPWSTR),
+        ("lpTitle", wt.LPWSTR), ("dwX", wt.DWORD), ("dwY", wt.DWORD),
+        ("dwXSize", wt.DWORD), ("dwYSize", wt.DWORD),
+        ("dwXCountChars", wt.DWORD), ("dwYCountChars", wt.DWORD),
+        ("dwFillAttribute", wt.DWORD), ("dwFlags", wt.DWORD),
+        ("wShowWindow", wt.WORD), ("cbReserved2", wt.WORD),
+        ("lpReserved2", ctypes.c_void_p), ("hStdInput", wt.HANDLE),
+        ("hStdOutput", wt.HANDLE), ("hStdError", wt.HANDLE),
+    ]
+
+
+class _PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("hProcess", wt.HANDLE), ("hThread", wt.HANDLE),
+        ("dwProcessId", wt.DWORD), ("dwThreadId", wt.DWORD),
+    ]
+
+
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+TOKEN_DUPLICATE = 0x0002
+MAXIMUM_ALLOWED = 0x02000000
+SecurityImpersonation = 2
+TokenPrimary = 1
+LOGON_WITH_PROFILE = 0x00000001
+CREATE_UNICODE_ENVIRONMENT = 0x00000400
+
+kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+kernel32.OpenProcess.restype = wt.HANDLE
+
+advapi32.DuplicateTokenEx.argtypes = [wt.HANDLE, wt.DWORD, ctypes.c_void_p,
+                                      ctypes.c_int, ctypes.c_int, ctypes.POINTER(wt.HANDLE)]
+advapi32.DuplicateTokenEx.restype = wt.BOOL
+
+advapi32.CreateProcessWithTokenW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPCWSTR, wt.LPWSTR,
+                                             wt.DWORD, ctypes.c_void_p, wt.LPCWSTR,
+                                             ctypes.POINTER(_STARTUPINFOW),
+                                             ctypes.POINTER(_PROCESS_INFORMATION)]
+advapi32.CreateProcessWithTokenW.restype = wt.BOOL
+
+
+def _explorer_token():
+    """复制 explorer.exe 的主令牌(Medium)。拿不到返回 None。"""
+    pid = None
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq explorer.exe", "/FO", "CSV", "/NH"],
+                             capture_output=True, text=True, encoding="gbk",
+                             errors="replace", timeout=15).stdout
+    except Exception:
+        return None
+    for line in out.strip().splitlines():
+        if line.startswith('"explorer.exe"'):
+            try:
+                pid = int(line.split('","')[1])
+            except (IndexError, ValueError):
+                pid = None
+            break
+    if pid is None:
+        return None
+
+    h_proc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h_proc:
+        return None
+    try:
+        h_tok = wt.HANDLE()
+        if not advapi32.OpenProcessToken(h_proc, TOKEN_DUPLICATE | TOKEN_QUERY,
+                                         ctypes.byref(h_tok)):
+            return None
+        try:
+            h_new = wt.HANDLE()
+            if not advapi32.DuplicateTokenEx(h_tok, MAXIMUM_ALLOWED, None,
+                                             SecurityImpersonation, TokenPrimary,
+                                             ctypes.byref(h_new)):
+                return None
+            return h_new
+        finally:
+            kernel32.CloseHandle(h_tok)
+    finally:
+        kernel32.CloseHandle(h_proc)
+
+
+def spawn_detached(cmdline: str, cwd: str) -> bool:
+    """以 Medium 完整性拉起一条命令行, 不等待。拿不到令牌返回 False。
+
+    worker 是 High 的, 直接 Popen 出来的子进程也是 High, 会撞两件事:
+
+      一、Windows Terminal 收不到 High 进程发的窗口消息(UIPI 拦截),
+          `wt -w 0` 于是退化成"开一个全新的终端", 而不是在当前窗口加标签;
+      二、新 FS 的控制台前面会挂一个"管理员:", 和手动起的那个不一样。
+
+    借 explorer.exe 的令牌起进程能同时解决这两条: 拿到的是 Medium,
+    消息发得进 Terminal, 新进程也不带提权标记。
+    """
+    token = _explorer_token()
+    if not token:
+        log.warning("拿不到 explorer 令牌, 回退到 High 完整性启动")
+        return False
+    try:
+        si = _STARTUPINFOW()
+        si.cb = ctypes.sizeof(si)
+        pi = _PROCESS_INFORMATION()
+        buf = ctypes.create_unicode_buffer(cmdline)
+        ok = advapi32.CreateProcessWithTokenW(
+            token, LOGON_WITH_PROFILE, None, buf,
+            CREATE_UNICODE_ENVIRONMENT, None, cwd,
+            ctypes.byref(si), ctypes.byref(pi))
+        if not ok:
+            log.warning("CreateProcessWithTokenW 失败: err=%s", ctypes.get_last_error())
+            return False
+        pid = pi.dwProcessId
+        kernel32.CloseHandle(pi.hThread)
+        kernel32.CloseHandle(pi.hProcess)
+        log.info("已以 Medium 完整性拉起 (pid %d)", pid)
+        return True
+    finally:
+        kernel32.CloseHandle(token)
+
+
 @worker.route("/kill")
 def killer():
     threading.Thread(target=_killer, daemon=True).start()
@@ -310,16 +431,26 @@ if __name__ == "__main__":
         ws.server_close()      # 不关 socket 的话新实例绑不上 10721
     if restart_request:
         log.info("worker 退出, 拉起新实例: %s", fs_path)
+        cwd = work_dir or BASE_DIR
+        launched = False
         try:
-            subprocess.Popen(
-                fs_path,
-                cwd=work_dir or BASE_DIR,
-                shell=False,
-                close_fds=True,
-                # 父进程的控制台是 Hidden 的, 不新开一个就等于把新实例塞进黑洞
-                creationflags=subprocess.CREATE_NEW_CONSOLE,
-            )
+            # 优先: 在当前 Windows Terminal 窗口里加一个标签页
+            inner = subprocess.list2cmdline(fs_path)
+            wt_cmd = 'wt.exe -w 0 new-tab --title FeatherSlip -d "{}" {}'.format(cwd, inner)
+            launched = spawn_detached(wt_cmd, cwd)
         except Exception:
-            log.exception("拉起新实例失败")
+            log.exception("经 Windows Terminal 拉起失败")
+        if not launched:
+            # 退路: 自己的控制台。父进程的控制台是 Hidden 的, 不新开就等于塞进黑洞
+            try:
+                subprocess.Popen(
+                    fs_path,
+                    cwd=cwd,
+                    shell=False,
+                    close_fds=True,
+                    creationflags=subprocess.CREATE_NEW_CONSOLE,
+                )
+            except Exception:
+                log.exception("拉起新实例失败")
     else:
         log.info("shell worker 已退出")
