@@ -1462,6 +1462,7 @@ def main():
                     if verdict == "exit":
                         root.debug(f"full messages: {str(messages)}")
                         root.info("已通过 /exit 退出")
+                        break
                     if verdict == "restart":
                         root.debug(f"full messages: {str(messages)}")
                         root.info("已通过 /restart 重启, worker 会拉起新实例")
