@@ -1111,26 +1111,42 @@ def process():
         elif temp:
             messages.append({"role": "assistant", "content": temp})
         root.debug(result_list)
-        for c in result_list:
-            messages.append(generate_assistant(c))
+        # 一轮里的所有 tool_call 必须挤在同一条 assistant 消息里: 带 tool_calls
+        # 的 assistant 后面只认它自己的 tool 消息, 中间夹一条 assistant 就非法。
+        if result_list:
+            messages.append(generate_assistant_round(result_list))
         # 轮次边界: 没有这一行, 事后只能看到「进程没了」, 看不出最后一轮在干嘛
         root.info(f"后端轮次: 工具 {len(result_list)} 个, 耗时 {time.perf_counter() - t_round:.1f}s, 上下文 {len(messages)} 条")
         utils.output_pipe.put(result_list)
 
-def generate_assistant(collect):
+def generate_assistant_round(collects:list):
+    """把一轮里的所有 tool_call 合成一条 assistant 消息。
+
+    旧实现给每个 collect 各 append 一条 assistant, 模型一次吐两个工具时序列就成了
+    assistant(tc0) -> assistant(tc1) -> tool(tc0) -> tool(tc1)。后端要求带 tool_calls
+    的 assistant 后面紧跟它自己的 tool 消息, 于是整轮 400
+    "insufficient tool messages following tool_calls message"; 而坏结构一直留在
+    messages 里没人清得掉, 之后这个进程的每一轮请求都跟着失败。
+    """
     assistant_msg = {
         "role": "assistant",
-        "content": collect["assist"] or None,
+        # content 是整轮的文本, process() 已经合并进第一个 collect 的 assist
+        "content": collects[0]["assist"] or None,
     }
-    if collect["name"]:
-        assistant_msg["tool_calls"] = [{
-            "id": collect["id"],
+    calls = []
+    for c in collects:
+        if not c["name"]:
+            continue
+        calls.append({
+            "id": c["id"],
             "type": "function",
             "function": {
-                "name": collect["name"],
-                "arguments": collect["params"]
+                "name": c["name"],
+                "arguments": c["params"]
             }
-        }]
+        })
+    if calls:
+        assistant_msg["tool_calls"] = calls
     return assistant_msg
 
 def notebook_process(collect, messages:list):
@@ -1508,8 +1524,15 @@ def main():
                 root.debug(f"full messages: {str(messages)}")
 
             result = False
-            for collect in pending:
+            for idx, collect in enumerate(pending):
                 root.debug(f"collect: {collect}")
+                if idx > 0:
+                    # 一轮只执行第一个工具。图像类工具(grid / pick / inspect)会在
+                    # tool 消息之后再插一条 user 图片消息, 混进多工具序列里就不合法;
+                    # 而依赖前一步结果的工具并行时参数只能靠猜。
+                    # 补一条 tool 响应保住结构, 让模型下一轮单独调用。
+                    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "因串行执行限制, 本次未执行(一轮只允许一个工具调用), 需要请在下一轮单独调用"})
+                    continue
                 if utils.pause.is_set():
                     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"工具执行异常: 用户终止后端运行"})
                     messages.append({"role":"user","content":"[Notification]: 用户已请求停止tool calling循环, 请立即终止当前工作"})
