@@ -16,7 +16,18 @@
 
 import time
 
+import io
+import os
+import sys
+import threading
+
 import utils
+
+# ---------------------------------------------------------------- chatroom
+# 独立线程监听聊天室，不占用 int_type。
+# 入口是 main.py 的 --chatroom 参数，环境变量 FS_CHATROOM_ID 作后备；都没有就不启用。
+CHATROOM_ID = os.environ.get("FS_CHATROOM_ID", "")
+CHATROOM_BASE = os.environ.get("FS_CHATROOM_BASE", "http://127.0.0.1:8000")
 
 POLL_INTERVAL = 0.1          # 轮询间隔(秒)
 FOCUS_WAIT_TICKS = 3000      # 焦点模式最长等待 300 秒
@@ -107,7 +118,97 @@ def _fire(reason: str):
         time.sleep(0.05)
 
 
+# ---------------------------------------------------------------- chatroom
+
+
+def _chatroom_dir():
+    """往上找 cargo/chatroom。主仓根命中一次，沙盒往上两级命中一次。"""
+    d = os.path.dirname(os.path.abspath(__file__))
+    for _ in range(4):
+        cand = os.path.join(d, "cargo", "chatroom")
+        if os.path.isfile(os.path.join(cand, "chatroom_client.py")):
+            return cand
+        up = os.path.dirname(d)
+        if up == d:
+            break
+        d = up
+    return None
+
+
+_chatroom_adapter = None
+# 两个线程都会调 start_chatroom_watcher: active_send.main() 的启动线程, 和
+# chat_send 工具所在的 main 线程。不加锁会各建一个 ws 连接, 同一条消息收两遍。
+_chatroom_lock = threading.Lock()
+
+
+def _on_chatroom_poke(msg):
+    """被点名。只叫醒主循环，不许做耗时的事。
+
+    reason 以 "[聊天室 xxx]" 开头而不是裸文本：它会被 customized_input
+    原样返回、再当一条 user 消息塞进上下文，不加标记我醒来会以为那是他在
+    终端里说的。广播不走这里（见 chatroom_client.FsAdapter._ws_loop）。
+    """
+    who = msg.get("sender", "?")
+    room = msg.get("room", "?")
+    body = (msg.get("body") or "").replace("\r", " ").replace("\n", " ")
+    if len(body) > 80:
+        body = body[:80] + "..."
+    # 这段会作为一条 user 消息进上下文, 所以要把"这不是用户说的"写清楚,
+    # 否则我醒来会以为你在终端里跟我聊聊天室的事。
+    utils.active_send_reason.put(
+        "[聊天室 {}] {} 说: {}  -- 要回应请调 chat_send(room=\"{}\"), 不要直接把回复打在终端"
+        .format(room, who, body, room))
+    utils.active_send.set()
+
+
+def configure(pid=None, base=None):
+    """命令行参数覆盖环境变量。必须在 active_send.main() 起线程之前调用。
+
+    为什么不直接在 main.py 里改模块常量: 调用方只认一个入口, 以后要加校验
+    (比如 id 里不许有逗号或空白)只改这一处。
+    """
+    global CHATROOM_ID, CHATROOM_BASE
+    if pid:
+        CHATROOM_ID = pid.strip()
+    if base:
+        CHATROOM_BASE = base.strip().rstrip("/")
+
+
+def start_chatroom_watcher(pid=None):
+    """起 ws 监听线程，返回 adapter；任何失败都返回 None，不抛。
+
+    为什么不塞进 main() 的 while：
+      1. int_type 是单选值，chatroom 的通知是常驻的，跟 focus_change /
+         timeout 不是一类，占同一个值会互相顶掉。
+      2. POLL_INTERVAL 是 0.1s，把 HTTP 轮询塞进去，焦点检测的延迟会被
+         直接拉长到一次请求的耗时。
+    见 plans/chatroom.md 第五节。
+    """
+    global _chatroom_adapter
+    if _chatroom_adapter is not None:
+        return _chatroom_adapter
+    with _chatroom_lock:
+        if _chatroom_adapter is not None:      # 拿到锁之后再确认一次
+            return _chatroom_adapter
+        pid = pid or CHATROOM_ID
+        if not pid:
+            return None                 # 没给 --chatroom 也没设环境变量 = 不启用
+        d = _chatroom_dir()
+        if d is None:
+            return None
+        if d not in sys.path:
+            sys.path.insert(0, d)
+        try:
+            from chatroom_client import FsAdapter
+            _chatroom_adapter = FsAdapter(pid, base=CHATROOM_BASE,
+                                          on_poke=_on_chatroom_poke).start()
+        except Exception:
+            _chatroom_adapter = None
+        return _chatroom_adapter
+
+
 def main():
+    start_chatroom_watcher()
     while True:
         utils.backend_ready.wait()
         int_type = utils.data_manager.get_int_type()

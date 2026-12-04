@@ -500,6 +500,31 @@ TOOLS = [
     {
         "type":"function",
         "function":{
+            "name":"chat_send",
+            "description":"往聊天室发一句话。参与者与房间都在 cargo/chatroom/config/chatroom.yaml 里定义; 传错 id 时会返回可选值。被点名后要回应时用它, 不要直接把回复打在终端",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "body":{
+                        "type":"string",
+                        "description":"要说的内容"
+                    },
+                    "room":{
+                        "type":"string",
+                        "description":"房间 id, 默认 lobby。可用房间见 chatroom.yaml, 传错会返回列表"
+                    },
+                    "to":{
+                        "type":"string",
+                        "description":"接收者 id, 逗号分隔。留空或 * 表示广播(广播不会唤醒对方)"
+                    }
+                },
+                "required":["body"]
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
             "name":"notebook_index",
             "description":"查看笔记本目录(不返回正文)。category 按分类过滤, keyword 在标题/标签/摘要/路径里做不区分大小写的子串匹配。写新笔记前先看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答。",
             "parameters":{

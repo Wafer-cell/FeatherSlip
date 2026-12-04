@@ -1164,6 +1164,46 @@ def notebook_process(collect, messages:list):
     return messages
 
 
+def chat_send_process(collect, messages:list):
+    """聊天室的出口。异常一律变成 tool 消息, 不让一条发不出去卡住整轮。
+
+    为什么出口是工具而不是直接用 adapter 的 ws: 只有模型层能判断
+    "这句话该不该说", ws 线程没有这个判断力。
+    """
+    try:
+        params = json.loads(collect["params"] or "{}")
+        if not isinstance(params, dict):
+            raise ValueError("参数必须是 JSON 对象")
+        body = (params.get("body") or "").strip()
+        if not body:
+            raise ValueError("body 不能为空")
+        room = (params.get("room") or "lobby").strip()
+        to = params.get("to") or "*"
+        if isinstance(to, str):
+            to = [x.strip() for x in to.split(",") if x.strip()] or "*"
+        adapter = active_send.start_chatroom_watcher()
+        if adapter is None:
+            content = "聊天室未启用: 启动时没传 --chatroom, 或者 chatroom server 连不上"
+        else:
+            seq = adapter.send(room, body, to=to)
+            if seq:
+                content = "已发送到 {} (seq={})".format(room, seq)
+            else:
+                # 从服务端拿真实名单，不在代码里写死谁存在
+                st = adapter.status()
+                if st:
+                    content = "发送失败。当前房间: {} ; 参与者: {}".format(
+                        "/".join(st.get("rooms", {}).keys()) or "(无)",
+                        "/".join(st.get("participants", [])) or "(无)")
+                else:
+                    content = "发送失败, 服务端没响应, 详见当日 logs/*.log"
+    except Exception as e:
+        root.exception(f"chat_send 失败: {e}")
+        content = f"chat_send 执行异常({type(e).__name__}): {e}"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
+    return messages
+
+
 def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
     if collect["name"] == "screen_uia_get_grid":
         messages = grid_process(collect,messages)
@@ -1217,6 +1257,8 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         messages = notebook_process(collect,messages)
     elif collect["name"] == "set_active_invoke":
         messages = handle_active_invoke(collect,messages)
+    elif collect["name"] == "chat_send":
+        messages = chat_send_process(collect,messages)
     elif plugin.registry.has(collect["name"]):
         messages = plugin.registry.call(collect,messages)
     else:
@@ -1438,6 +1480,8 @@ def main():
     praser.add_argument("--Naloxone_legency",action="store",help="旧版本纳洛酮解析器, 适用于解析失败时使用")
     praser.add_argument("--session",type=int,default=None,help="指定本次会话编号(默认新开一轮时当日自增, 纳洛酮恢复时沿用上一轮)")
     praser.add_argument("--debug",action="store_true",help="启用调试模式")
+    praser.add_argument("--chatroom",action="store",default=None,help="启用聊天室, 值为本实例在 chatroom.yaml 里的 id; 不传则不启用")
+    praser.add_argument("--chatroom_base",action="store",default=None,help="聊天室服务端地址, 默认 http://127.0.0.1:8000")
     args = praser.parse_args()
     root.info(_useless_but_nice_splash())
     root.info("FeatherSlip CLI - Log")
@@ -1453,6 +1497,7 @@ def main():
         root.setLevel(logging.DEBUG)
     else:
         root.setLevel(logging.INFO)
+    active_send.configure(args.chatroom, args.chatroom_base)
     if args.Naloxone:
         messages = []
         if os.path.exists(args.Naloxone):
@@ -1510,7 +1555,12 @@ def main():
                         utils.backend_ready.set()
                         continue
                 messages.append(user_decorator({"role": "user", "content": dat}))
-                root.info(f"用户输入 {len(dat)} 字符, 上下文 {len(messages)} 条")
+                # 主动唤醒塞进来的内容不是"用户说的话", 日志里分开记, 否则排障时
+                # 分不清这一轮是他敲的, 还是聊天室把我叫醒的。
+                if utils.input_source == "active_send":
+                    root.info(f"主动唤醒输入 {len(dat)} 字符, 上下文 {len(messages)} 条")
+                else:
+                    root.info(f"用户输入 {len(dat)} 字符, 上下文 {len(messages)} 条")
                 renderer.reset()
             try:
                 utils.backend_run.set()

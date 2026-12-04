@@ -55,6 +55,9 @@ high_command_out_pipe = queue.Queue()
 pause = threading.Event()
 active_send = threading.Event()
 active_send_reason = queue.Queue()
+# customized_input 最后一次返回的来源: "user" 用户在终端敲的, "active_send" 主动唤醒塞进来的。
+# main.py 靠它区分日志, 也不让唤醒内容被当成"用户说过的话"。
+input_source = "user"
 
 def get_foreground_window_info():
     hwnd = win32gui.GetForegroundWindow()
@@ -71,18 +74,21 @@ def get_foreground_window_info():
     }
 
 def customized_input(prompt:str = ""):
+    global input_source
     if prompt:
         sys.stdout.write(prompt)
         sys.stdout.flush()
     while True:
         if msvcrt.kbhit():
             result = input()
+            input_source = "user"
             return result
         else:
             if active_send.wait(0.1):
                 active_send.clear()
                 sys.stdout.write("\r \r")
                 sys.stdout.flush()
+                input_source = "active_send"
                 return active_send_reason.get()
             else:
                 pass
