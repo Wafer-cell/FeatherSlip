@@ -31,11 +31,14 @@ BACKOFF_MAX = 30.0
 
 
 class FsAdapter:
-    def __init__(self, pid, base=DEFAULT_BASE, on_poke=None, on_log=None):
+    def __init__(self, pid, base=DEFAULT_BASE, on_poke=None, on_log=None,
+                 on_control=None):
         """pid 要在 chatroom.yaml 的 participants 里，否则 server 直接关连接。
 
         on_poke(msg)  收到点名/广播时调用，必须立刻返回。
         on_log(text)  连接状态变化。默认什么都不做（主进程里 print 会污染 TUI）。
+        on_control(msg)  收到 meta.kind 为控制类的消息（如 pause）。
+                     和 on_poke 分开：控制消息不进队列、不唤醒模型。
         """
         self.pid = pid
         self.base = base.rstrip("/")
@@ -43,6 +46,7 @@ class FsAdapter:
                                .replace("https://", "wss://")) + "/ws"
         self.on_poke = on_poke or (lambda m: None)
         self.on_log = on_log or (lambda t: None)
+        self.on_control = on_control or (lambda m: None)
         self.q = queue.Queue()
         self.stop = threading.Event()
         self.connected = threading.Event()
@@ -87,6 +91,15 @@ class FsAdapter:
                         continue
                     msg = pkt.get("msg") or {}
                     if msg.get("sender") == self.pid:
+                        continue
+                    # 控制类消息（暂停之类）走单独的回调：不进 q、不叫醒模型、
+                    # 也不受广播规则影响 —— 它必须在 agent 正忙的时候才生效，
+                    # 而广播恰恰是不唤醒的。所以判断要放在广播分支之前。
+                    if (msg.get("meta") or {}).get("kind") == "pause":
+                        try:
+                            self.on_control(msg)
+                        except Exception as e:
+                            self.on_log("on_control 抛异常: %r" % (e,))
                         continue
                     to = msg.get("to")
                     broadcast = (to == "*" or to == ["*"])

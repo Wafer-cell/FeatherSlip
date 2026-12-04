@@ -525,6 +525,30 @@ TOOLS = [
     {
         "type":"function",
         "function":{
+            "name":"chat_history",
+            "description":"取聊天室消息的完整正文。唤醒提示里的正文有长度上限(260 字), 被截断时会明确标出来, 这时用这条取全文; 也可以用来翻看某个房间最近的对话。",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "room":{
+                        "type":"string",
+                        "description":"房间 id, 留空=所有房间"
+                    },
+                    "after":{
+                        "type":"integer",
+                        "description":"只看 seq 大于这个数的消息, 默认 0=从头。要取某一条就填它的 seq-1"
+                    },
+                    "limit":{
+                        "type":"integer",
+                        "description":"最多返回多少条, 默认 20, 上限 100"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
             "name":"notebook_index",
             "description":"查看笔记本目录(不返回正文)。category 按分类过滤, keyword 在标题/标签/摘要/路径里做不区分大小写的子串匹配。写新笔记前先看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答。",
             "parameters":{

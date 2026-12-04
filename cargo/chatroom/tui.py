@@ -12,6 +12,7 @@
   * `/room agents`              切房间（房间列表从 /status 拿）
   * `/nick alice`               切身份（等于换个 client_id）
   * `/hist 20`                拉最近 20 条
+  * `/pause`                  给所有在跑的 agent 发一条暂停（控制消息，不唤醒模型）
   * `/status`  `/quit`
 
 只有文本，不接 LLM。断线会自己重连，退避 1s -> 5s。
@@ -121,13 +122,14 @@ class Chat:
 
     # ------------------------------------------------------------ HTTP
 
-    def post(self, body, to="*", room=None):
+    def post(self, body, to="*", room=None, meta=None):
         payload = {
             "room": room or self.room,
             "sender": self.pid,
             "body": body,
             "to": to,
             "client_msg_id": uuid.uuid4().hex,
+            "meta": meta or {},
         }
         try:
             r = requests.post(self.base + "/msg", json=payload, timeout=5)
@@ -166,7 +168,7 @@ class Chat:
 
     def run(self):
         threading.Thread(target=self.ws_loop, daemon=True).start()
-        self.say("%s[chatroom] %s @ %s   (/to id1,id2 文本 | /room xxx | /hist 20 | /status | /quit)%s"
+        self.say("%s[chatroom] %s @ %s   (/to id1,id2 文本 | /room xxx | /hist 20 | /pause | /status | /quit)%s"
                  % (C_DIM, self.pid, self.room, C_RESET))
         while True:
             try:
@@ -179,6 +181,14 @@ class Chat:
                 continue
             if line in ("/quit", "/exit", "/q"):
                 break
+            if line == "/pause":
+                # meta.kind=pause 是控制消息：agent 侧在 ws 线程里就分流了，
+                # 不进消息队列、不唤醒模型，只去 set utils.pause。
+                # body 只是给人看的，agent 不读它。
+                r = self.post("暂停", to="*", meta={"kind": "pause"})
+                if r:
+                    self.say("%s[pause] 已广播 (seq=%s)%s" % (C_DIM, r.get("seq"), C_RESET))
+                continue
             if line.startswith("/hist"):
                 parts = line.split()
                 self.history(int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 20)

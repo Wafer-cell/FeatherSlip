@@ -1204,6 +1204,44 @@ def chat_send_process(collect, messages:list):
     return messages
 
 
+def chat_history_process(collect, messages:list):
+    """聊天室消息的全文出口。
+
+    为什么不全塞进唤醒 reason: 那条会作为一条 user 消息常驻上下文, 每一轮请求
+    都要重发一遍。260 字对短消息够用, 长的按需取, 比无条件灌进来省得多,
+    也不用替对方决定哪部分是废话。
+    """
+    try:
+        params = json.loads(collect["params"] or "{}")
+        if not isinstance(params, dict):
+            raise ValueError("参数必须是 JSON 对象")
+        room = (params.get("room") or "").strip() or None
+        after = int(params.get("after") or 0)
+        limit = max(1, min(int(params.get("limit") or 20), 100))
+        adapter = active_send.start_chatroom_watcher()
+        if adapter is None:
+            content = "聊天室未启用: 启动时没传 --chatroom, 或者 chatroom server 连不上"
+        elif not adapter.connected.is_set():
+            content = "聊天室连不上: server 没起?"
+        else:
+            msgs = adapter.history(room=room, after=after, limit=limit)
+            if not msgs:
+                content = "没有消息(room={}, after={})".format(room or "*", after)
+            else:
+                lines = []
+                for m in msgs:
+                    to = m.get("to")
+                    to_s = "*" if to == ["*"] else ",".join(to or [])
+                    lines.append("#{} [{}] {} -> {}: {}".format(
+                        m.get("seq"), m.get("room"), m.get("sender"), to_s, m.get("body")))
+                content = "\n".join(lines)
+    except Exception as e:
+        root.exception("chat_history 失败: {}".format(e))
+        content = "chat_history 执行异常({}): {}".format(type(e).__name__, e)
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
+    return messages
+
+
 def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
     if collect["name"] == "screen_uia_get_grid":
         messages = grid_process(collect,messages)
@@ -1259,6 +1297,8 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         messages = handle_active_invoke(collect,messages)
     elif collect["name"] == "chat_send":
         messages = chat_send_process(collect,messages)
+    elif collect["name"] == "chat_history":
+        messages = chat_history_process(collect,messages)
     elif plugin.registry.has(collect["name"]):
         messages = plugin.registry.call(collect,messages)
     else:

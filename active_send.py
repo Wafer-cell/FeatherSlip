@@ -31,6 +31,8 @@ CHATROOM_BASE = os.environ.get("FS_CHATROOM_BASE", "http://127.0.0.1:8000")
 
 POLL_INTERVAL = 0.1          # 轮询间隔(秒)
 FOCUS_WAIT_TICKS = 3000      # 焦点模式最长等待 300 秒
+REASON_BODY_MAX = 260        # 唤醒 reason 里保留的正文长度（字符）
+PAUSE_MAX_AGE = 5.0          # 控制消息时效(秒): 迟到的不许打断正在跑的活儿
 
 
 def window_key() -> str:
@@ -151,14 +153,42 @@ def _on_chatroom_poke(msg):
     who = msg.get("sender", "?")
     room = msg.get("room", "?")
     body = (msg.get("body") or "").replace("\r", " ").replace("\n", " ")
-    if len(body) > 80:
-        body = body[:80] + "..."
+    # 截断是为了不让长文整条灌进上下文（它会作为一条 user 消息常驻）。
+    # 但截了必须说出来，并指个能取全文的地方 —— 2026-12-05 用 80 字截断，
+    # 对方发来的前半句看着完整、后半句凭空消失，两边都以为对方在说谎。
+    if len(body) > REASON_BODY_MAX:
+        body = body[:REASON_BODY_MAX] + " …（已截断，全文用 chat_history 取）"
     # 这段会作为一条 user 消息进上下文, 所以要把"这不是用户说的"写清楚,
     # 否则我醒来会以为你在终端里跟我聊聊天室的事。
     utils.active_send_reason.put(
         "[聊天室 {}] {} 说: {}  -- 要回应请调 chat_send(room=\"{}\"), 不要直接把回复打在终端"
         .format(room, who, body, room))
     utils.active_send.set()
+
+
+def _on_chatroom_control(msg):
+    """收到控制消息(目前只有 pause)。只碰 utils.pause, 不叫醒模型。
+
+    为什么不复用 _on_chatroom_poke 那条路: 那条会往 reason 队列里塞一条
+    文本并 set active_send, 等于凭空让我多跑一轮 —— 暂停的语义恰恰是
+    "别跑了"。
+
+    两道门槛:
+      1. 空闲时忽略。backend_ready 为真表示主循环正等输入, 本来没在干活。
+         这时 set 下去它会一直挂着, 直到下一轮工具执行前才突然发作 ——
+         你按的暂停会报应在十分钟后一件不相干的事上。
+      2. 迟到的忽略。重连补推的消息可能晚到几十秒, 一条三分钟前的暂停
+         不该打断现在正在跑的东西。
+    """
+    if utils.backend_ready.is_set():
+        return
+    try:
+        age = time.time() - float(msg.get("ts") or 0)
+    except (TypeError, ValueError):
+        age = 0.0
+    if age > PAUSE_MAX_AGE:
+        return
+    utils.pause.set()
 
 
 def configure(pid=None, base=None):
@@ -201,7 +231,8 @@ def start_chatroom_watcher(pid=None):
         try:
             from chatroom_client import FsAdapter
             _chatroom_adapter = FsAdapter(pid, base=CHATROOM_BASE,
-                                          on_poke=_on_chatroom_poke).start()
+                                          on_poke=_on_chatroom_poke,
+                                          on_control=_on_chatroom_control).start()
         except Exception:
             _chatroom_adapter = None
         return _chatroom_adapter
