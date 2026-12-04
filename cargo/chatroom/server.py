@@ -104,9 +104,18 @@ def _load_all():
                 if m.get("seq", 0) > SEQ:
                     SEQ = m["seq"]
     MSG.sort(key=lambda m: m["seq"])
+    # 幂等表跟着重建：只留最近 IDEM_KEEP 条，和运行时那条裁剪规则一致
+    for mm in MSG:
+        cid = mm.get("cid")
+        if cid:
+            IDEM[cid] = mm["seq"]
+    if len(IDEM) > IDEM_KEEP:
+        for k in list(IDEM)[: len(IDEM) - IDEM_KEEP]:
+            IDEM.pop(k, None)
     if bad:
         print("[chatroom] 跳过 %d 行坏数据（末尾写一半）" % bad)
-    print("[chatroom] 从盘重建 %d 条，seq=%d" % (len(MSG), SEQ))
+    print("[chatroom] 从盘重建 %d 条，seq=%d，幂等表 %d 条"
+          % (len(MSG), SEQ, len(IDEM)))
 
 
 # ---------------------------------------------------------------- 模型
@@ -175,6 +184,10 @@ async def post_msg(m: MsgIn):
             "ts": time.time(),
             "meta": m.meta or {},
         }
+        # cid 落盘才能让重启后的幂等表重建。不存的话，重启前发过的
+        # client_msg_id 在重启后会认不出来，客户端补发就变成"新消息"。
+        if m.client_msg_id:
+            msg["cid"] = m.client_msg_id
         MSG.append(msg)
         if m.client_msg_id:
             IDEM[m.client_msg_id] = SEQ

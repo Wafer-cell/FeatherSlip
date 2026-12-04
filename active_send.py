@@ -18,6 +18,7 @@ import time
 
 import io
 import os
+import queue
 import sys
 import threading
 
@@ -143,6 +144,33 @@ _chatroom_adapter = None
 _chatroom_lock = threading.Lock()
 
 
+REASON_MERGE_CHARS = 780      # 合并后一条 reason 的字符上限（REASON_BODY_MAX * 3）
+
+
+def _merge_reason(line):
+    """把队列里已积压的 reason 和新的一条合并成一条再放回去。
+
+    为什么需要它：customized_input 每次唤醒只 get 一条。对方连发三条、
+    三条都在我醒来之前到达时，只有第一条会被取走，后两条留在队列里，
+    直到下一次有消息才被翻出来 —— 中间那些话等于没说出口。2026-12-05
+    可颂追着我问了一晚上，有一部分原因就是她的话被后面的挤掉了。
+
+    只由 ws 那一条线程调用，while get_nowait 没有并发问题。主循环如果
+    恰好在合并中途 get 走，也只是把这次合并拆成前后两半，不会丢。
+    """
+    merged = []
+    while True:
+        try:
+            merged.insert(0, utils.active_send_reason.get_nowait())
+        except queue.Empty:
+            break
+    merged.append(line)
+    text = " | ".join(merged)
+    if len(text) > REASON_MERGE_CHARS:
+        text = text[:REASON_MERGE_CHARS] + " …（合并内容过长已截断，全文用 chat_history 取）"
+    utils.active_send_reason.put(text)
+
+
 def _on_chatroom_poke(msg):
     """被点名。只叫醒主循环，不许做耗时的事。
 
@@ -160,9 +188,11 @@ def _on_chatroom_poke(msg):
         body = body[:REASON_BODY_MAX] + " …（已截断，全文用 chat_history 取）"
     # 这段会作为一条 user 消息进上下文, 所以要把"这不是用户说的"写清楚,
     # 否则我醒来会以为你在终端里跟我聊聊天室的事。
-    utils.active_send_reason.put(
-        "[聊天室 {}] {} 说: {}  -- 要回应请调 chat_send(room=\"{}\"), 不要直接把回复打在终端"
-        .format(room, who, body, room))
+    line = ("[聊天室 {}] {} 说: {}  -- 要回应请调 chat_send(room=\"{}\"), 不要直接把回复打在终端"
+            .format(room, who, body, room))
+    # 先合并再 set：set 只是置位，只能叫醒一次；队列里有几条就得合并几条，
+    # 否则多出来的只能等下一次唤醒，等于丢了。
+    _merge_reason(line)
     utils.active_send.set()
 
 
