@@ -43,11 +43,20 @@ _LOCK = threading.Lock()
 # ---------------------------------------------------------------- 配置
 
 def load_cfg():
+    """读配置。没有 chatroom.yaml 就退回 .example —— 刚 clone 下来也能直接跑。
+
+    chatroom.yaml 里是真实身份，不进仓库；.example 是模板。
+    """
     global CFG, PART, ROOMS
-    with io.open(CFG_PATH, encoding="utf-8") as f:
+    path = CFG_PATH if os.path.isfile(CFG_PATH) else CFG_PATH + ".example"
+    if not os.path.isfile(path):
+        raise SystemExit("!! 找不到 config/chatroom.yaml 或 .example")
+    with io.open(path, encoding="utf-8") as f:
         CFG = yaml.safe_load(f) or {}
     PART = {p["id"]: p for p in CFG.get("participants", [])}
     ROOMS = {r["id"]: r for r in CFG.get("rooms", [])}
+    if path != CFG_PATH:
+        print("[chatroom] 没找到 chatroom.yaml，用模板 %s" % os.path.basename(path))
 
 
 # ---------------------------------------------------------------- 落盘
