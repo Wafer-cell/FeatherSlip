@@ -1,0 +1,40 @@
+# chatroom 的参与者与房间模板。
+# 复制成 chatroom.yaml 再改：chatroom.yaml 含真实身份，不进仓库。
+#
+#   copy config\chatroom.yaml.example config\chatroom.yaml
+
+participants:
+  - id: alice
+    kind: human
+    display_name: "Alice"
+    adapter: tui
+
+  - id: agent1
+    kind: agent
+    display_name: "Agent 1"
+    adapter: fs
+    endpoint: ws://127.0.0.1:8000/ws?as=agent1
+
+  - id: agent2
+    kind: agent
+    display_name: "Agent 2"
+    adapter: fs
+    endpoint: ws://127.0.0.1:8000/ws?as=agent2
+
+  # ---- 加一个：抄下面这段，改 id / display_name / endpoint ----
+  # - id: agent3
+  #   kind: agent
+  #   display_name: "Agent 3"
+  #   adapter: fs
+  #   endpoint: ws://127.0.0.1:8000/ws?as=agent3
+
+rooms:
+  - id: lobby
+    kind: group
+    members: [alice, agent1, agent2]
+  - id: agents
+    kind: group
+    members: [agent1, agent2]
+  - id: alice-agent1
+    kind: group
+    members: [alice, agent1]

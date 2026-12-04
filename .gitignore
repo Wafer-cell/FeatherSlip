@@ -22,4 +22,15 @@ metadata.json
 logs/
 notebook/
 plugins/*/
-cargo/
+models/
+memgraph/
+fetch_model.py
+
+# cargo/ 是沙盒（可颂那份镜像），整体不进仓。
+# 例外：cargo/chatroom 是主仓的正式外挂模块，要跟版本控制走。
+# 注意不能写成 cargo/ ——父目录一旦被排除，! 就恢复不了里面的东西。
+cargo/*
+!cargo/chatroom/
+
+# chatroom 的真实参与者名单（含身份），不进仓库；模板见 .example
+cargo/chatroom/config/chatroom.yaml
