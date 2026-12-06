@@ -78,7 +78,7 @@ else:
 
 client = openai.OpenAI(api_key=con_core["key"], base_url=con_core["url"])
 
-memorizer = memory.MemoryManager(client,con_core,0)   # 会话编号在 main() 里按启动方式决定
+memorizer = memory.MemoryManager(client,con_core,0) 
 
 system_prompt = "RP提示词(如空则请忽略):" + utils.persona_loader(con_mode,con_optional["rp_prompt"]) + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | 能不用emoji尽量别用, 可能会导致Terminal渲染错误 {memorizer.system_prompt_hook()} | 笔记本已在 notebook/ 启用(notebook_index / notebook_read / notebook_write): 写新笔记前先 notebook_index 看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答, 别凭印象。单条上限 16KB。文档库在 notebook/library/(library_list 查有哪些文档, library_fetch 抓网页存进去), 与主索引分开, 查某个库或框架的 API 用法时先看这里再联网 | " 
 
@@ -112,7 +112,7 @@ class Toaster:
             root.warning(" config.yaml/optional/notification_level 为无效参数, 将以essential等级运行")
 
     def template(self,template_id:typing.Literal["finish","startup","tool_call","tool_call_finish"],tool_name:str = ""):
-        ESSENTIAL = ["startup", "finish"]   # essential 档只放这两条, 其余全交给 full
+        ESSENTIAL = ["startup", "finish"] 
         toast = winotify.Notification("FeatherSlip","(＃°Д°)","这行字“理论上”不应该出现...对吧...?")
         if not self.enabled:
             return
@@ -303,12 +303,8 @@ _EMERGENCY_FIRED = False
 
 
 def _detect_console_codec() -> str:
-    """控制台真正用的代码页。
-
-    这套环境里 sys.stdout.encoding 是 utf-8(Python 的 WindowsConsoleIO 层),
-    但 os.write 绕过了那层、直接把字节丢给 fd, 控制台会按 GetConsoleOutputCP()
-    解码 —— 拿 utf-8 的字节去喂 cp936, 中文就成了「宸茶惤鐩?」。
-    这里在模块加载时算一次存起来: 信号处理里不能再 import(导入锁可能正被占着)。
+    """
+    嗅探控制台真正用的代码页
     """
     if os.name != "nt":
         return "utf-8"
@@ -321,16 +317,12 @@ def _detect_console_codec() -> str:
         pass
     return "mbcs"
 
-
 _CONSOLE_CODEC = _detect_console_codec()
 
-
 def _signal_write(fd: int, text: str):
-    """信号处理路径下的输出: 不碰缓冲、不碰锁。
-
-    只做系统调用, 不 import、不取锁。输出被重定向到文件/管道时按 utf-8,
-    真接在控制台上时按控制台代码页, 并且换行要用 \r\n —— 原始写 fd 不会
-    自动回车, 只用 \n 的话下一行会从上一行末尾接着打印。
+    """
+    信号处理路径下的输出:
+    非常底层
     """
     try:
         tty = os.isatty(fd)
@@ -347,11 +339,8 @@ def _signal_write(fd: int, text: str):
 
 
 def _signal_log(text: str):
-    """信号路径往日志文件补一行。
-
-    不能用 root.critical: 按 ^C 的那一刻 logging 的锁很可能正被别的线程握着,
-    在这里等锁等于把存档流程一起拖死。O_APPEND + 单次 os.write 是原子的,
-    也不用担心和正在走的 FileHandler 交错。
+    """
+    信号路径往日志文件补一行。
     """
     try:
         line = (f"{datetime.datetime.now().strftime('%m-%d %H:%M:%S')} - root - CRITICAL - {text}\n")
@@ -365,14 +354,12 @@ def _signal_log(text: str):
 
 
 def _emergency_dump(signum, frame):
-    """^C / Ctrl+Break 兜底: 抢在解释器散架前落盘, 然后硬退。
-
-    这里只做最小动作 —— 不走 logging(可能正被别的线程持锁, 一卡死就白等),
-    不走 renderer(正被主线程写一半), 只用 os.write 直接怼 stdout/err。
+    """
+    ^C / Ctrl+Break 兜底: 抢在解释器散架前落盘, 然后硬退。
+    偷摸写
     """
     global _EMERGENCY_FIRED
     if not _EMERGENCY_GUARD.acquire(blocking=False):
-        # 第二次 ^C 落在落盘中间: 别把写了一半的档打断, 等它两秒再硬退
         _signal_log(f"[^C] 信号 {signum} 二次到达, 等待落盘完成后强制退出")
         if _EMERGENCY_GUARD.acquire(timeout=2.0):
             _EMERGENCY_GUARD.release()
@@ -408,8 +395,6 @@ def install_sigint_hook():
 def handle_exit(collect, messages: list):
     root.critical("Agent已主动退出")
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "已主动退出"})
-    # 不再把整份 base64 灌进日志: 上下文一长就是几十 KB 的一行,
-    # 既没法读也没法 grep, 文件本身就在盘上, 记个路径够了
     path = write_dump(messages, os.path.join(BASE_DIR, "Naloxone.drug"))
     root.info(f"存档已写入 {os.path.basename(path)} (messages={len(messages)})")
     raise InterruptedError("Agent愧对于江东父老")
@@ -637,9 +622,6 @@ def fetch_process(collect,messages:list):
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"[web_module] | url: {target} | 页面标题: {title} | 页面正文(Markdown): {content}"})
     return messages
 
-# 文档库要抓网页但拿不到 con_core/json_header, 这里把抓取入口注进去。
-# 复用服务商的 fetch 接口: 它返回的就是 Markdown, 本地不必再装 HTML 解析。
-# 注意 lambda 是延迟求值, _post_tool 在上面已定义, 调用时一定存在。
 notebook.set_fetcher(lambda url: _post_tool("fetch", {"url": url}))
 
 def web_help_process(collect,messages:list):
@@ -941,15 +923,8 @@ def token_count_process(collect,messages:list):
     return messages
 
 def _rounds_back(messages:list) -> list:
-    """每条消息身后还隔着几次工具调用。
-
-    边界是「带 tool_calls 的 assistant」: 它自己记 0, 它之后的结果消息也记 0,
-    再往前遇到上一个带 tool_calls 的 assistant 就变成 1, 依此类推。
-
-    注意这不是"轮"而是"次": process() 里 result_list 是逐条 append 成独立
-    assistant 消息的, 所以同一轮里的 N 次工具调用会被数成 N 次。这个语义正好
-    合适 —— 一轮里连着跑十几次 ptc 是常态, 按消息条数算的话, 图片(3 条)和
-    长返回会把计数迅速顶上去, 导致刚跑完的代码当场被压成占位符。
+    """
+    每条消息身后还隔着几次工具调用。
     """
     out = [0] * len(messages)
     rounds = 0
@@ -965,13 +940,8 @@ PTC_CODE_EXPIRED = "# [已压缩] ptc 代码原文未保留, 需要重跑请重�
 
 
 def context_manage(messages:list, expire_rounds:int = 8):
-    """把超期的图片 / web 结果 / ptc 代码换成占位符, 免得整段代码常驻上下文。
-
-    判据见 _rounds_back: 最近 expire_rounds 次工具调用以内的内容一律不动。
-
-    PTC_CODE_EXPIRED 特意写成一行 Python 注释: 占位符本身如果不合法, 万一哪天又被
-    当成代码塞进 ptc.py, 下一次调用就是 line 1 SyntaxError, 看着像执行器坏了。
-    写成注释的话跑出来是空输出, 不会把后续调用一起打断。
+    """
+    把超期的图片 / web 结果 / ptc 代码换成占位符, 免得整段代码常驻上下文。
     """
     rounds_back = _rounds_back(messages)
     for i in range(len(messages)):
@@ -990,13 +960,10 @@ def context_manage(messages:list, expire_rounds:int = 8):
                 elif content.startswith("[ptc]"):
                     msg["content"] = "[ptc] 输出已过期, 原文未保留"
                 else:
-                    # 插件可以声明自己的输出前缀(EXPIRE_PREFIXES), 大段输出过几轮就没用了,
-                    # 留着会一路吃到窗口上限
                     replacement = plugin.registry.expire_replacement(content)
                     if replacement is not None:
                         msg["content"] = replacement
         elif role == "assistant":
-            # tool_calls 可能是多个, 原来只看 [0], 排在后面的 ptc 永远漏压
             for tc in (msg.get("tool_calls") or []):
                 func = tc.get("function") or {}
                 if func.get("name") != "ptc":
@@ -1099,7 +1066,6 @@ def process():
         if failed is not None:
             # 封掉渲染框, 把错误打红到 stdout(完整栈已经进日志), 再塞个空列表
             # 让主循环正常收尾回到等待输入 —— 这一轮的半截内容不进 messages,
-            # 上下文保持干净, 你可以直接再输入一句重试。
             try:
                 renderer.flush(sealed=True)
             except Exception:
@@ -1114,26 +1080,17 @@ def process():
         elif temp:
             messages.append({"role": "assistant", "content": temp})
         root.debug(result_list)
-        # 一轮里的所有 tool_call 必须挤在同一条 assistant 消息里: 带 tool_calls
-        # 的 assistant 后面只认它自己的 tool 消息, 中间夹一条 assistant 就非法。
         if result_list:
             messages.append(generate_assistant_round(result_list))
-        # 轮次边界: 没有这一行, 事后只能看到「进程没了」, 看不出最后一轮在干嘛
         root.info(f"后端轮次: 工具 {len(result_list)} 个, 耗时 {time.perf_counter() - t_round:.1f}s, 上下文 {len(messages)} 条")
         utils.output_pipe.put(result_list)
 
 def generate_assistant_round(collects:list):
-    """把一轮里的所有 tool_call 合成一条 assistant 消息。
-
-    旧实现给每个 collect 各 append 一条 assistant, 模型一次吐两个工具时序列就成了
-    assistant(tc0) -> assistant(tc1) -> tool(tc0) -> tool(tc1)。后端要求带 tool_calls
-    的 assistant 后面紧跟它自己的 tool 消息, 于是整轮 400
-    "insufficient tool messages following tool_calls message"; 而坏结构一直留在
-    messages 里没人清得掉, 之后这个进程的每一轮请求都跟着失败。
+    """
+    把一轮里的所有 tool_call 合成一条 assistant 消息。
     """
     assistant_msg = {
         "role": "assistant",
-        # content 是整轮的文本, process() 已经合并进第一个 collect 的 assist
         "content": collects[0]["assist"] or None,
     }
     calls = []
@@ -1192,7 +1149,6 @@ def chat_send_process(collect, messages:list):
             if seq:
                 content = "已发送到 {} (seq={})".format(room, seq)
             else:
-                # 从服务端拿真实名单，不在代码里写死谁存在
                 st = adapter.status()
                 if st:
                     content = "发送失败。当前房间: {} ; 参与者: {}".format(
@@ -1598,8 +1554,6 @@ def main():
                         utils.backend_ready.set()
                         continue
                 messages.append(user_decorator({"role": "user", "content": dat}))
-                # 主动唤醒塞进来的内容不是"用户说的话", 日志里分开记, 否则排障时
-                # 分不清这一轮是他敲的, 还是聊天室把我叫醒的。
                 if utils.input_source == "active_send":
                     root.info(f"主动唤醒输入 {len(dat)} 字符, 上下文 {len(messages)} 条")
                 else:
@@ -1620,10 +1574,6 @@ def main():
             for idx, collect in enumerate(pending):
                 root.debug(f"collect: {collect}")
                 if idx > 0:
-                    # 一轮只执行第一个工具。图像类工具(grid / pick / inspect)会在
-                    # tool 消息之后再插一条 user 图片消息, 混进多工具序列里就不合法;
-                    # 而依赖前一步结果的工具并行时参数只能靠猜。
-                    # 补一条 tool 响应保住结构, 让模型下一轮单独调用。
                     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "因串行执行限制, 本次未执行(一轮只允许一个工具调用), 需要请在下一轮单独调用"})
                     continue
                 if utils.pause.is_set():

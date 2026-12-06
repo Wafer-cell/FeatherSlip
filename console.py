@@ -12,15 +12,13 @@ GRAY_DIM = "\033[38;2;88;88;88m"
 RED = "\033[38;2;210;70;70m"
 RESET = "\033[0m"
 
-# 量列宽时得先把它剥掉: wcwidth 会把转义序列里的 "[" "3" "8" 全算成 1 列,
-# 一行带色的文字在框里会凭空"溢出", 直接落进下面的截断分支。
+#防干扰的转义序列
 _ANSI_RE = re.compile(r"\033\[[0-9;]*m")
 _COLS,_HEIGHT = shutil.get_terminal_size()
 _WARNED = set()
 
 
 def _warn_once(msg: str):
-    """把被吞掉的东西摊出来: 同一条只喊一次, 免得刷屏"""
     if msg in _WARNED:
         return
     _WARNED.add(msg)
@@ -39,8 +37,6 @@ def simple_renderer(string:str):
     for x in plain:
         num += max(wcwidth(x), 0)
     if num > available:
-        # 超宽就截断。以前这里直接把 body 丢掉, 只剩上下两个空框 —
-        # 异常信息一长(带 traceback 或者长 URL)就什么都看不到, 只看到╔╗╚╝。
         cut = []
         used = 0
         for x in plain:
@@ -49,8 +45,6 @@ def simple_renderer(string:str):
                 break
             cut.append(x)
             used += w
-        # 截断掉的是纯文本, 颜色前缀得自己捡回来, 否则长错误信息会变回默认色,
-        # 混在一片正常输出里认不出来。
         prefix = ""
         for m in _ANSI_RE.finditer(string):
             if m.start() != len(prefix):
@@ -85,8 +79,7 @@ class Renderer:
         self._ticker = None
         self._ticker_stop = threading.Event()
 
-    # ---------- 底层写 ----------
-
+#一堆原子操作
     def _write(self, text):
         with self._lock:
             sys.stdout.write(text)
@@ -113,8 +106,6 @@ class Renderer:
             out.append(ch)
             w += cw
         return "".join(out)
-
-    # ---------- 边框 ----------
 
     def _frame(self, left, right, text=""):
         text = self._truncate(text, self.inner)
@@ -146,8 +137,6 @@ class Renderer:
         pad = self._pad(self.inner - self._text_w(text), text)
         return f"║{color}{text}{RESET}{' ' * pad}║"
 
-    # ---------- 行操作 ----------
-
     def _commit(self):
         """把当前行正式写出去并换行（之后不再修改）"""
         self._write("\r\033[K" + self._boxed(self._cur) + "\n")
@@ -168,8 +157,6 @@ class Renderer:
                 self._commit()
             self._cur += ch
             self._cur_w += w
-
-    # ---------- 工具状态行 ----------
 
     def _status_text(self):
         el = time.monotonic() - self._tool_t0
@@ -233,8 +220,6 @@ class Renderer:
             self._tool_running = False
             self._cur = ""
             self._cur_w = 0
-
-    # ---------- 主流程 ----------
 
     def buf(self, chunk):
         self.thinking_buf.append(chunk[0])

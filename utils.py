@@ -12,8 +12,6 @@ class data:
     def __init__(self):
         self.timeout = 0.0
         self.target_interrupt = ""
-        # 常驻间隔: 由 config.yaml 的 optional/idle_timeout 注入, 单位秒。
-        # 0 表示关闭常驻 —— 主动唤醒触发过一次之后就此停摆, 等下次显式设置。
         self.idle_timeout = 0.0
 
     def update_timeout(self,timeout:float):
@@ -55,8 +53,6 @@ high_command_out_pipe = queue.Queue()
 pause = threading.Event()
 active_send = threading.Event()
 active_send_reason = queue.Queue()
-# customized_input 最后一次返回的来源: "user" 用户在终端敲的, "active_send" 主动唤醒塞进来的。
-# main.py 靠它区分日志, 也不让唤醒内容被当成"用户说过的话"。
 input_source = "user"
 
 def get_foreground_window_info():
@@ -94,7 +90,6 @@ def customized_input(prompt:str = ""):
                 pass
 
 def global_path_root() -> pathlib.Path:
-    # frozen 时 __file__ 落在 _MEIPASS 临时目录, 只有 sys.executable 稳定
     if getattr(sys, "frozen", False):
         return pathlib.Path(sys.executable).resolve().parent
     return pathlib.Path(__file__).resolve().parent
