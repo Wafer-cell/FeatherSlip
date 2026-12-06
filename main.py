@@ -31,6 +31,7 @@ import winotify
 import typing
 import sys
 import signal
+import shutil
 import active_send
 import plugin
 import notebook
@@ -96,6 +97,12 @@ else:
         json.dump({},f,ensure_ascii=False)
     with open(utils.rel2abs_convertor("./engram.json"),"r",encoding="utf-8") as f:
             file = json.load(f)
+
+if not os.path.exists(utils.rel2abs_convertor("FSEnv_portable")):
+    FSE_p = zipfile.ZipFile(utils.internal_file_pointer("FSEnv_portable.zip")[1])
+    root.info("正在释放预打包Python执行环境")
+    FSE_p.extractall(utils.rel2abs_convertor(""))
+    root.info("释放完成")
 
 engram = str(file)
 
@@ -416,12 +423,37 @@ def _clip_ptc_output(data, limit: int = PTC_OUTPUT_LIMIT) -> str:
     return text
 
 
+PTC_INTERPRETER_PROBES = (
+    ("FSEnv\\Scripts\\python.exe", "源码版虚拟环境"),
+    ("FSEnv_portable\\python.exe", "打包附带的便携环境"),
+    ("runtime\\python.exe", "runtime 包解出来的环境"),
+)
+
+
+def _ptc_interpreter(base) -> str:
+    """按优先级挑 ptc 要用的解释器, 一个都找不到就返回空串。
+
+    frozen 下 sys.executable 是 exe 自己(不是 CPython), 不能当解释器用, 所以只能靠这条链。
+    最后一步白嫖系统 Python, 但要躲开 WindowsApps 下那个 0 字节的商店占位 exe。
+    """
+    for rel, _ in PTC_INTERPRETER_PROBES:
+        path = os.path.join(str(base), rel)
+        if os.path.isfile(path):
+            return path
+    for name in ("python", "python3"):
+        found = shutil.which(name)
+        if not found:
+            continue
+        if "windowsapps" in found.lower():   # 微软商店的 App Execution Alias, 不是真解释器
+            continue
+        return found
+    return ""
+
+
 def _ptc_paths():
     base = utils.rel2abs_convertor("")
-    script = os.path.join(base, "ptc.py")
-    venv_python = os.path.join(base, "FSEnv", "Scripts", "python.exe")
-    interpreter = venv_python if os.path.exists(venv_python) else sys.executable
-    return base, script, interpreter
+    script = utils.rel2abs_convertor("ptc.py")
+    return base, script, _ptc_interpreter(base)
 
 
 def ptc_handle(collect,messages:list):
@@ -435,6 +467,15 @@ def ptc_handle(collect,messages:list):
     timeout = max(1.0, min(timeout, PTC_TIMEOUT_MAX))
 
     base, script, interpreter = _ptc_paths()
+    if not interpreter:
+        messages.append({"role": "tool", "tool_call_id": collect["id"], "content": (
+            "[ptc] 找不到 Python 解释器, 无法执行。\n"
+            "需要以下任意一个: \n"
+            "  1. 源码版: FSEnv\\Scripts\\python.exe\n"
+            "  2. 便携版: 把 runtime 包解压到 exe 同级, 得到 runtime\\python.exe\n"
+            "  3. 系统 PATH 里的 python"
+        )})
+        return messages
     with open(script, "w", encoding="utf-8") as f:
         f.write(code)
 
