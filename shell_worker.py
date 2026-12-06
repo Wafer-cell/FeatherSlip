@@ -5,6 +5,7 @@ import ctypes.wintypes as wt
 import subprocess
 import logging
 import os
+import sys
 import time 
 import threading
 import pathlib
@@ -13,7 +14,30 @@ import base64
 
 log = logging.getLogger("high worker")
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+def _base_dir() -> str:
+    """exe 所在目录(父进程的工作根)。
+
+    worker 不在 exe 内部跑: 它由 FSEnv\\Scripts\\python.exe 或 runtime\\python.exe
+    拉起, sys.executable 指向那个解释器, 退一层(venv)或两层(便携 runtime)就是项目根。
+    只有源码版手动执行时才退回脚本目录。
+    """
+    exe = os.path.abspath(getattr(sys, "executable", "") or "")
+    if exe:
+        d = os.path.dirname(exe)
+        low = os.path.basename(d).lower()
+        if low in ("scripts", "bin"):             # <root>\\FSEnv\\Scripts\\python.exe
+            return os.path.dirname(os.path.dirname(d))
+        if low in ("runtime", "fsenv_portable"):  # <root>\\runtime\\python.exe
+            return os.path.dirname(d)
+        if os.path.isfile(os.path.join(d, "python312._pth")):
+            return d                              # <root>\\python.exe 直接摊平
+    here = os.path.dirname(os.path.abspath(__file__))
+    if "_MEI" in os.path.basename(here):          # onefile 解压目录, 进程退出即删
+        return os.getcwd()
+    return here
+
+
+BASE_DIR = _base_dir()
 LOG_DIR = os.path.join(BASE_DIR, "logs")
 
 

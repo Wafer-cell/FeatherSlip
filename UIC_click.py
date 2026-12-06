@@ -5,6 +5,8 @@ import base64
 import io
 import os
 
+import utils
+
 PNG_SIZE_LIMIT = 4 * 1024 * 1024
 
 def draw_grid(region_img, rows=4, cols=4):
@@ -102,27 +104,28 @@ def draw_dots(region_img, dot_radius=DOT_RADIUS, color=(255, 0, 0, 255)):
 def debug_entrance():
     full_img = ImageGrab.grab()
     full_img.show()
-    full_img.save("./full.png")
+    full_img.save(str(utils.rel2abs_convertor("./full.png")))
     time.sleep(2)
     grided = draw_grid(full_img)
     grided.show()
-    grided.save("./grid.png")
+    grided.save(str(utils.rel2abs_convertor("./grid.png")))
     time.sleep(2)
     pos,croped = crop_cell(full_img,"A3")
     croped.show()
-    croped.save("./crop.png")
+    croped.save(str(utils.rel2abs_convertor("./crop.png")))
     time.sleep(2)
     dotted,pt = draw_dots(croped)
     dotted.show()
-    dotted.save("./dotted.png")
+    dotted.save(str(utils.rel2abs_convertor("./dotted.png")))
     time.sleep(2)
 
 def screenshot():
     return ImageGrab.grab()
 
 def generate_image_message(img):
-    img.save("./image.png")
-    with open("./image.png","rb") as f:
+    _p = str(utils.rel2abs_convertor("./image.png"))
+    img.save(_p)
+    with open(_p,"rb") as f:
         base64_data = base64.b64encode(f.read()).decode("utf-8")
     return {"role":"user","content":[{"type":"text","text":"[tools_user_respond]tool - UI自动化数据返回:"},{"type":"image_url","image_url": {"url": f"data:image/png;base64,{base64_data}"}}]}
 

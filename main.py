@@ -521,7 +521,7 @@ def handle_important(collect,messages:list):
     key = param["key"]
     mode = param["mode"]
     content = ""
-    with open("./engram.json","r",encoding="utf-8") as f:
+    with open(utils.rel2abs_convertor("./engram.json"),"r",encoding="utf-8") as f:
         file = json.load(f)
     if mode == "write":
         file[key] = value
@@ -531,7 +531,7 @@ def handle_important(collect,messages:list):
             content = f"键: {key} 已删除"
         else:
             content = f"键: {key} 删除失败, 字典内疑似该键已被删除"
-    with open("./engram.json","w",encoding="utf-8") as f:
+    with open(utils.rel2abs_convertor("./engram.json"),"w",encoding="utf-8") as f:
         json.dump(file,f,ensure_ascii=False)    
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
     return messages
@@ -1470,14 +1470,14 @@ def shell_worker_handler() -> str:
         root.info(f"shell_worker 已在运行({level}), 复用现有实例")
         return f"reuse: {level}"
 
-    base = utils.internal_file_pointer("")[1]
-    script = os.path.join(base, "shell_worker.py")
+    base = str(utils.rel2abs_convertor(""))
+    script = utils.internal_file_pointer("shell_worker.py")[1]
     if not os.path.exists(script):
         root.error("shell_worker.py 不存在, 无法拉起高权限 worker")
         return "missing shell_worker.py"
 
     venv_python = os.path.join(base, "FSEnv", "Scripts", "python.exe")
-    interpreter = venv_python if os.path.exists(venv_python) else sys.executable
+    interpreter = venv_python if os.path.exists(venv_python) else str(utils.rel2abs_convertor("./FSEnv_portable/python.exe"))
 
     script_ps = (
         f"$exe = {_ps_quote(interpreter)}\n"

@@ -10,17 +10,19 @@ import logging
 
 import openai
 
+import utils
+
 log = logging.getLogger("memory")
 
-RAW_DIR = "./raw_memories"
+RAW_DIR = str(utils.rel2abs_convertor("./raw_memories"))
 RAW_SEG_LIMIT = 1200      # 单段原文保留的最长字符数
 RAW_TOOL_SEG_LIMIT = 2000 # 工具返回段留得更长一些, 报错和结论往往在末尾
 RAW_FETCH_LIMIT = 6       # 单条事件最多挂几段正文原文
 RAW_TOOL_LIMIT = 12       # 单条事件最多挂几段工具执行记录(调用/返回/附件), 额度独立于正文
-MEMORY_PATH = "./memory.json"
-CURSOR_PATH = "./memory_cursor.json"   # 归档游标: 上次归档到第几条 + 尾部哈希用于对齐
+MEMORY_PATH = str(utils.rel2abs_convertor("./memory.json"))
+CURSOR_PATH = str(utils.rel2abs_convertor("./memory_cursor.json"))   # 归档游标: 上次归档到第几条 + 尾部哈希用于对齐
 CURSOR_TAIL = 16          # 存最近多少条的哈希做对齐校验
-META_DATA = "./metadata.json" #存放一些元数据的地方
+META_DATA = str(utils.rel2abs_convertor("./metadata.json")) #存放一些元数据的地方
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
