@@ -15,7 +15,7 @@ RESET = "\033[0m"
 # 量列宽时得先把它剥掉: wcwidth 会把转义序列里的 "[" "3" "8" 全算成 1 列,
 # 一行带色的文字在框里会凭空"溢出", 直接落进下面的截断分支。
 _ANSI_RE = re.compile(r"\033\[[0-9;]*m")
-
+_COLS,_HEIGHT = shutil.get_terminal_size()
 _WARNED = set()
 
 
@@ -32,8 +32,7 @@ DONE_MARK = "\u2713"      # ✓
 FAIL_MARK = "\u00d7"      # ×
 
 def simple_renderer(string:str):
-    cols,height = shutil.get_terminal_size()
-    available = cols - 2
+    available = _COLS - 2
     head = f"╔{"═"*available}╗\n"
     plain = _ANSI_RE.sub("", string)
     num = 0

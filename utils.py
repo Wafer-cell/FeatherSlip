@@ -109,3 +109,20 @@ def global_runable() -> list:
     if getattr(sys, "frozen", False):
         return [exe]
     return [exe, "main.py"]
+
+def rel2abs_convertor(path:typing.Union[pathlib.Path,str]) -> pathlib.Path:
+    return pathlib.Path.joinpath(global_path_root(),path)
+
+def internal_file_pointer(path:typing.Union[pathlib.Path,str]) -> list:
+    if getattr(sys, "frozen", False):
+        pointer:str = getattr(sys,"_MEIPASS","")
+        return [True,pathlib.Path.joinpath(pathlib.Path(pointer),path)]
+    else:
+        return [False,rel2abs_convertor(path)]
+
+def persona_loader(mode:typing.Literal["distribute","source"],rp_prompt:str) -> str:
+    if mode == "distribute" and rp_prompt == "":
+        persona = internal_file_pointer("./persona.txt")[1].read_text(encoding="utf-8")
+    else:
+        persona = rp_prompt
+    return persona

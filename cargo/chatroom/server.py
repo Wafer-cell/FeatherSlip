@@ -150,6 +150,19 @@ async def _push(msg):
         ONLINE.get(pid, set()).discard(ws)
 
 
+def _log_msg(msg):
+    """服务端一眼看全：谁的 TUI 没跟上，这里也留着完整流水。
+
+    只做打印，不进状态、不影响推送。body 压成单行并截断——一条多行长文
+    会把终端卷乱，反而看不见后面的。
+    """
+    who = ",".join(msg["to"]) if msg["to"] else "-"
+    body = (msg["body"] or "").replace("\r", " ").replace("\n", " ")
+    if len(body) > 60:
+        body = body[:60] + "…"
+    print("[chatroom] %d %s %s -> %s: %s"
+          % (msg["seq"], msg["room"], msg["sender"], who, body), flush=True)
+
 # ---------------------------------------------------------------- 应用
 
 app = FastAPI()
@@ -196,6 +209,7 @@ async def post_msg(m: MsgIn):
                     IDEM.pop(k, None)
 
     await asyncio.to_thread(_persist, msg)
+    _log_msg(msg)
     await _push(msg)
     return {"seq": msg["seq"], "dup": False}
 
