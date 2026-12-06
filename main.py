@@ -76,6 +76,12 @@ else:
         f.write(data)
     raise FileExistsError("配置文件丢失，请重新从模板构建")
 
+if not os.path.exists(utils.rel2abs_convertor("LICENSE")):
+    with open(utils.internal_file_pointer("LICENSE")[1], "r", encoding="utf-8") as f:
+        data = f.read()
+    with open(utils.rel2abs_convertor("LICENSE"),"w",encoding="utf-8") as f:
+        f.write(data)
+
 client = openai.OpenAI(api_key=con_core["key"], base_url=con_core["url"])
 
 memorizer = memory.MemoryManager(client,con_core,0) 
@@ -411,7 +417,7 @@ def _clip_ptc_output(data, limit: int = PTC_OUTPUT_LIMIT) -> str:
 
 
 def _ptc_paths():
-    base = os.path.dirname(os.path.abspath(__file__))
+    base = utils.rel2abs_convertor("")
     script = os.path.join(base, "ptc.py")
     venv_python = os.path.join(base, "FSEnv", "Scripts", "python.exe")
     interpreter = venv_python if os.path.exists(venv_python) else sys.executable
@@ -1423,7 +1429,7 @@ def shell_worker_handler() -> str:
         root.info(f"shell_worker 已在运行({level}), 复用现有实例")
         return f"reuse: {level}"
 
-    base = os.path.dirname(os.path.abspath(__file__))
+    base = utils.internal_file_pointer("")[1]
     script = os.path.join(base, "shell_worker.py")
     if not os.path.exists(script):
         root.error("shell_worker.py 不存在, 无法拉起高权限 worker")
