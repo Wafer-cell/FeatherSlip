@@ -98,11 +98,23 @@ else:
     with open(utils.rel2abs_convertor("./engram.json"),"r",encoding="utf-8") as f:
             file = json.load(f)
 
-if not os.path.exists(utils.rel2abs_convertor("FSEnv_portable")):
-    FSE_p = zipfile.ZipFile(utils.internal_file_pointer("FSEnv_portable.zip")[1])
-    root.info("正在释放预打包Python执行环境")
-    FSE_p.extractall(utils.rel2abs_convertor(""))
-    root.info("释放完成")
+_PORTABLE_PY = utils.rel2abs_convertor("FSEnv_portable/python.exe")
+if not os.path.isfile(_PORTABLE_PY):
+    _portable_zip = utils.internal_file_pointer("FSEnv_portable.zip")[1]
+    if not os.path.isfile(_portable_zip):
+        root.error(f"找不到预打包环境: {_portable_zip}")
+    else:
+        root.info("正在释放预打包Python执行环境")
+        try:
+            with zipfile.ZipFile(_portable_zip) as _z:
+                _z.extractall(utils.rel2abs_convertor(""))
+        except Exception as e:
+            root.error(f"释放预打包环境失败: {type(e).__name__}: {e}")
+        else:
+            if os.path.isfile(_PORTABLE_PY):
+                root.info("释放完成")
+            else:
+                root.error(f"释放后仍找不到 {_PORTABLE_PY}")
 
 engram = str(file)
 
