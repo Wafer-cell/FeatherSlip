@@ -20,6 +20,8 @@
 - [安装&配置](#如何使用-featherslip)
   - [exe单文件](#exe单文件食用指南)
   - [仓库](#仓库版本食用简介)
+ 
+  - [FAQ]()
 
 - [后记](#后记)
 
@@ -171,6 +173,18 @@
         ```
 ---
 
+### FAQ
+ - 猫娘干活停不下来了!
+   - 在FeatherSlip正在执行工具时按下 `/` 可以终止后续工具调用awa
+   - **在 `>` 提示符内输入 `/help` 可以显示一些好用的内置命令**
+ - 这个 `Naloxone.drug` 有什么用?
+    - 可以通过参数 `--Naloxone` 参数回传给程序恢复上下文
+    - 以 `python main.py --help` 或 `FeatherSlip.exe --help` 显示更多可用参数
+ - 我不小心按了 `Ctrl+C` 把猫娘杀掉了qmq
+    - `FeatherSlip` 拥有紧急储存功能, 文件名类似 `Naloxone_{时间戳}.drug` , 可以用 `--Naloxone` 参数恢复
+ - 待扩充......qwq
+
+---
 ### 外部链接
  - [蓝奏云镜像链接(默认指向最新版一键包)](https://swap.lanzoue.com/i6G4F4iq3x0f)
  - 提取码: grfu
