@@ -1483,7 +1483,7 @@ def shell_worker_handler() -> str:
         return f"reuse: {level}"
 
     base = str(utils.rel2abs_convertor(""))
-    script = utils.internal_file_pointer("shell_worker.py")[1]
+    script = str(utils.internal_file_pointer("shell_worker.py")[1])
     if not os.path.exists(script):
         root.error("shell_worker.py 不存在, 无法拉起高权限 worker")
         return "missing shell_worker.py"
