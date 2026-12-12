@@ -767,19 +767,26 @@ def handle_active_invoke(collect,messages:list):
 def handle_mem_camera(collect,messages:list):
     params = json.loads(collect["params"])
     name = params.get("name")
-    if params.get("path"):
-        suc,msgs = mem_camera.save_local(params.get("path"),name)
-        msg = f"成功: {suc} | {msgs}"
-    elif params.get("index") and params.get("backend"):
-        suc,msgs = mem_camera.save_camera(params.get("index"),params.get("backend"),name)
-        msg = f"成功: {suc} | {msgs}"
+    path = params.get("path")
+    index = params.get("index")
+    backend = params.get("backend")
+    # 0 是假值, 而索引 0 恰恰是最常见的那台
+    if path:
+        suc,detail = mem_camera.save_local(path,name)
+    elif index is not None and backend is not None:
+        suc,detail = mem_camera.save_camera(index,backend,name)
+    elif index is None and backend is None:
+        suc,detail = False,"非法参数集合: 需要 path, 或者 index + backend"
     else:
-        msg = "非法参数集合"
+        suc,detail = False,"index 与 backend 必须同时提供"
+    msg = f"成功: {suc} | {detail}"
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": msg})
     return messages
 
 def handle_enum_cameras(collect,messages:list):
-    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "遍历到的摄像头: " + str(mem_camera.get_cameras())})
+    found = mem_camera.get_cameras()
+    messages.append({"role": "tool", "tool_call_id": collect["id"],
+                     "content": "遍历到的摄像头: " + " | ".join(found)})
     return messages
 
 def grid_process(collect,messages:list):
@@ -1092,9 +1099,9 @@ class _BackendFailed:
 def _safe_send():
     """把 send() 的异常挡在生成器里, 换成吐一个哨兵。
 
-    原来 send() 一抛异常, process() 这个线程就静默死掉, 而主循环还卡在
-    utils.output_pipe.get() 上 —— 屏幕上看着一直有动静, 后端其实早就没了,
-    日志里连条尾巴都没有。这种"假死"比崩溃难查得多, 所以在这里兜住。
+    否则 send() 一抛异常, process() 线程会静默死掉, 而主循环仍卡在
+    utils.output_pipe.get() 上 —— 界面看着还有动静, 后端其实已经没了,
+    日志里也留不下痕迹。这种"假死"比崩溃更难查, 所以在这里兜住。
     """
     try:
         yield from send()

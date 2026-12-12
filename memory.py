@@ -51,7 +51,7 @@ def _ev_session(ev) -> int:
 
 
 def _raw_path(date: str, session: int) -> str:
-    """raw 池的路径; session 0 沿用 {date}.json, 2026-10-25/31 那些历史文件就是这套"""
+    """raw 池的路径; session 0 沿用 {date}.json(早期没有会话划分时就是这套)"""
     if session <= 0:
         return os.path.join(RAW_DIR, f"{date}.json")
     return os.path.join(RAW_DIR, f"{date}_session_{session}.json")
@@ -575,8 +575,7 @@ class MemoryManager:
     def _index_quota(groups: dict, order: list, quota: int) -> dict:
         """每场会话各展开几条: 先保证每场露一条, 余下的轮流补。
 
-        不这么分的话, 一天里场次一多, 前面的会话会把配额吃光, 后面的连一条都
-        露不出来(11-06 那天 5 场 36 条, 前 15 条全是 s1 的)。
+        否则一天里场次一多, 前面的会话会把配额吃光, 后面的一条都露不出来。
         """
         show = {s: 0 for s in order}
         for s in reversed(order):          # 离现在最近的会话先拿到第一条

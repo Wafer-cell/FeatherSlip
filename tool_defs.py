@@ -676,19 +676,19 @@ TOOLS = [
                 "properties":{
                     "path":{
                         "type":"string",
-                        "description":"要保存至相册里的本地图片的路径"
+                        "description":"要保存至相册里的本地图片的绝对路径; 与 index+backend 二选一"
                     },
                     "index":{
-                        "type":"number",
-                        "description":"要拍摄摄像头的ID(如果不知道请调用enum_cameras查看)"
+                        "type":"integer",
+                        "description":"要拍摄摄像头的索引, 可以是 0(最常见的那台就是 0); 与 path 二选一, 不知道就先用 enum_cameras 查"
                     },
                     "backend":{
-                        "type":"number",
-                        "description":"要拍摄摄像头的后端(如果不知道请调用enum_cameras查看)"
+                        "type":"integer",
+                        "description":"摄像头后端编号, 必须与 index 同时提供; 不知道就先用 enum_cameras 查"
                     },
                     "name":{
                         "type":"string",
-                        "description":"保存到相册中照片的友好名称(必须携带后缀)"
+                        "description":"存进相册的文件名。只能是文件名不能带路径, 后缀必须是 png/jpg/jpeg/webp/bmp 之一, 例: 桌面截图.png"
                     }
                 },
                 "required":["name"]

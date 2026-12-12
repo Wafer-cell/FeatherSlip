@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """chatroom_client —— FS 侧接入聊天室的唯一一份代码。
 
-主进程(雨)与沙盒(可颂)共用这一份，区别只在构造时传的 pid。
+主进程与沙盒副本共用这一份，区别只在构造时传的 pid。
 
     from chatroom_client import FsAdapter
     a = FsAdapter("<本实例的 id>", on_poke=my_callback)
     a.send("lobby", "在吗", to="*")
 
-设计约束（见 plans/chatroom.md §五、§六）：
+设计约束：
 
   * 入站走 ws 常驻线程，出站走 HTTP POST。两条路不能混。
   * on_poke 必须立刻返回。在里面调 LLM 会把心跳憋断，全员掉线。
@@ -108,9 +108,9 @@ class FsAdapter:
                     self.q.put(msg)
                     if broadcast:
                         # 广播只入队、不叫醒。两条理由：
-                        #  1. 口径是"上下文只注入点名我的"，广播不进上下文，唤醒也就没意义；
-                        #  2. 我被唤醒后一定会回一句。如果那也算广播，另一个 agent 会被我叫醒、
-                        #     再回一句，两个 agent 就无限互相道早安。
+                        #  1. 上下文只注入点名自己的消息，广播不进上下文，唤醒没有意义；
+                        #  2. 被唤醒的 agent 通常会回一句；若这句也算广播，两个 agent
+                        #     会互相唤醒并各自回复，形成无限循环。
                         continue
                     try:
                         self.on_poke(msg)       # 只负责叫醒，不许阻塞

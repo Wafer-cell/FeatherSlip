@@ -9,14 +9,14 @@ notebook 不常驻, 只有 index 的目录会进上下文 —— 放"可能有�
 ----
     notebook/
         index.json                    缓存, 可重建, 不是真相
-        IDA/20261122-01.md
-        food/20261122-02.md
+        example/20261122-01.md
+        example/20261122-02.md
 
     单个 md:
         ---
-        title: 那天 get_input_file_path 返回了错值
+        title: 那天的接口返回了错值
         created: 2026-11-22 14:05
-        tags: IDA, 主线程
+        tags: 示例, 标签
         ---
 
         正文
@@ -50,6 +50,9 @@ INDEX_NAME = "index.json"
 # 混在一个倒序列表里, 会把后者整体挤到 limit 之外。
 LIBRARY = "library"
 LIBRARY_MAX_BYTES = 4 * 1024 * 1024
+
+# 相册: notebook/album/<YYYY-MM-DD>/<图片>, 由 mem_camera 写入。不是笔记分类。
+ALBUM = "album"
 _SLUG_BAD = re.compile(r"[^0-9A-Za-z\u4e00-\u9fff\-]+")
 
 # Windows 文件名非法字符 + 路径穿越
@@ -110,6 +113,9 @@ def _iter_notes():
     base = root()
     for cat_dir in sorted(base.iterdir()):
         if not cat_dir.is_dir():
+            continue
+        # 保留目录不参与扫描: 它们的子目录里可能混进 md
+        if cat_dir.name.lower() in (LIBRARY, ALBUM):
             continue
         for md in sorted(cat_dir.glob("*.md")):
             yield cat_dir.name, md
@@ -210,10 +216,11 @@ def categories():
     """{小写: 实际目录名}。目录名本身就是真相, 不从 index 推。
 
     library 不算分类: 它是文档库, 有自己的 <软件>/ 一层子目录, 由 library_list 管。
+    album 同理: 列进分类会让 notebook_index 多一个空分类, 还能被 notebook_write 塞进 .md。
     """
     out = {}
     for p in root().iterdir():
-        if p.is_dir() and p.name.lower() != LIBRARY:
+        if p.is_dir() and p.name.lower() not in (LIBRARY, ALBUM):
             out.setdefault(p.name.lower(), p.name)
     return out
 
@@ -307,8 +314,9 @@ def tool_write(args):
         return "notebook_write 需要 content"
     if BAD_CATEGORY.search(category) or category in (".", ".."):
         return f"分类名含非法字符: {category!r}"
-    if category.lower() == LIBRARY:
-        return "library 是文档库目录, 只能由 library_fetch 写入。手写笔记请换个分类。"
+    if category.lower() in (LIBRARY, ALBUM):
+        return (f"{category} 是保留目录({ALBUM}=相册, 由 mem_camera 写入; {LIBRARY}=文档库, "
+                f"由 library_fetch 写入)。手写笔记请换个分类。")
     if "\n" in title or "\r" in title:
         title = " ".join(title.split())
 

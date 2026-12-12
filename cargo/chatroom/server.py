@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""chatroom server —— 人 / 雨 / 可颂 三方聊天的中转站。
+"""chatroom server —— 人 / agent 多方聊天的中转站。
 
-设计见 plans/chatroom.md、plans/chatroom_extend.md。这一版只做到"能跑通"：
+这一版只做到"能跑通"：
 
   * 内存全量 + JSONL 落盘（按天），重启从盘重建，seq 接着往下走
   * client_msg_id 幂等：ws 断线重连重发的同一条不会写两遍
   * ws 长连接只负责推送；发消息统一走 POST /msg
   * to 显式：["id"] 点名 / "*" 广播 / [] 只留历史不叫人
 
-不做（plan 里明确排除）：鉴权、加密、富媒体、持久化队列、动态注册。
+不做：鉴权、加密、富媒体、持久化队列、动态注册。
 """
 import io
 import os
