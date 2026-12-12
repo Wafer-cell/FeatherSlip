@@ -1,5 +1,6 @@
 import datetime
 import pathlib
+import time
 
 import cv2
 import cv2_enumerate_cameras
@@ -12,6 +13,10 @@ _ENCODE_EXT = {".png": ".png", ".jpg": ".jpg", ".jpeg": ".jpg",
                ".webp": ".webp", ".bmp": ".bmp"}
 
 _BAD_NAME_CHARS = '\\/:*?"<>|\x00'
+
+# 摄像头预热: 打开后前几次 read 多半返回 False, 等一会儿再读。
+_READ_TRIES = 20
+_READ_INTERVAL = 0.05
 
 
 def album_dir() -> pathlib.Path:
@@ -117,9 +122,17 @@ def save_camera(index, backend, name: str) -> tuple[bool, str]:
     try:
         if not cap.isOpened():
             return (False, f"无法打开摄像头(也许没连上?)索引: {idx} 后端: {bkd}")
-        ret, img = cap.read()
-        if not ret or img is None:
-            return (False, f"摄像头已打开但读不到帧, 索引: {idx}")
+        # 摄像头刚上电时前几次 read 往往拿不到帧(MSMF 报 OnReadSample 失败),
+        # 这是设备还在预热, 不是坏了。等一会儿多读几次, 取第一次成功的。
+        img = None
+        for _ in range(_READ_TRIES):
+            ret, frame = cap.read()
+            if ret and frame is not None:
+                img = frame
+                break
+            time.sleep(_READ_INTERVAL)
+        if img is None:
+            return (False, f"摄像头已打开但 {_READ_TRIES} 次都没读到帧, 索引: {idx}")
         return _write_image(target, img)
     finally:
         cap.release()
