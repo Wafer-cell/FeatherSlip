@@ -665,5 +665,45 @@ TOOLS = [
                 "required":["url","software"]
             }
         }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"mem_camera",
+            "description":"将本地图片或摄像头影像保存在“相册”中",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "path":{
+                        "type":"string",
+                        "description":"要保存至相册里的本地图片的路径"
+                    },
+                    "index":{
+                        "type":"number",
+                        "description":"要拍摄摄像头的ID(如果不知道请调用enum_cameras查看)"
+                    },
+                    "backend":{
+                        "type":"number",
+                        "description":"要拍摄摄像头的后端(如果不知道请调用enum_cameras查看)"
+                    },
+                    "name":{
+                        "type":"string",
+                        "description":"保存到相册中照片的友好名称(必须携带后缀)"
+                    }
+                },
+                "required":["name"]
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
+            "name":"enum_cameras",
+            "description":"遍历已连接的所有摄像头",
+            "parameters":{
+                "type":"object",
+                "properties":{}
+            }
+        }
     }
 ]

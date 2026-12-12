@@ -35,6 +35,7 @@ import shutil
 import active_send
 import plugin
 import notebook
+import mem_camera
 
 LOG_DIR = utils.rel2abs_convertor("./logs")
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -290,7 +291,7 @@ def creep_process(collect,messages:list):
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
     return messages
 
-BASE_DIR = utils.global_path_root()
+BASE_DIR = str(utils.global_path_root())
 
 
 def write_dump(messages: list, path: str) -> str:
@@ -761,6 +762,24 @@ def handle_active_invoke(collect,messages:list):
     else:
         result = f"非法中断类型: {interruption}"
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": result})
+    return messages
+
+def handle_mem_camera(collect,messages:list):
+    params = json.loads(collect["params"])
+    name = params.get("name")
+    if params.get("path"):
+        suc,msgs = mem_camera.save_local(params.get("path"),name)
+        msg = f"成功: {suc} | {msgs}"
+    elif params.get("index") and params.get("backend"):
+        suc,msgs = mem_camera.save_camera(params.get("index"),params.get("backend"),name)
+        msg = f"成功: {suc} | {msgs}"
+    else:
+        msg = "非法参数集合"
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": msg})
+    return messages
+
+def handle_enum_cameras(collect,messages:list):
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "遍历到的摄像头: " + str(mem_camera.get_cameras())})
     return messages
 
 def grid_process(collect,messages:list):
@@ -1317,6 +1336,10 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         messages = chat_send_process(collect,messages)
     elif collect["name"] == "chat_history":
         messages = chat_history_process(collect,messages)
+    elif collect["name"] == "enum_cameras":
+        messages = handle_enum_cameras(collect,messages)
+    elif collect["name"] == "mem_camera":
+        messages = handle_mem_camera(collect,messages)
     elif plugin.registry.has(collect["name"]):
         messages = plugin.registry.call(collect,messages)
     else:
