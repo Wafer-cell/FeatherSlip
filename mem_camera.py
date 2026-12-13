@@ -14,7 +14,7 @@ _ENCODE_EXT = {".png": ".png", ".jpg": ".jpg", ".jpeg": ".jpg",
 
 _BAD_NAME_CHARS = '\\/:*?"<>|\x00'
 
-# 摄像头预热: 打开后前几次 read 多半返回 False, 等一会儿再读。
+# 摄像头要预热, 等一会儿再读
 _READ_TRIES = 20
 _READ_INTERVAL = 0.05
 
