@@ -20,18 +20,14 @@ _READ_INTERVAL = 0.05
 
 
 def album_dir() -> pathlib.Path:
-    """当天的相册目录, 不存在就建。日期现算: 进程会跨午夜跑。"""
+    """当天的相册目录, 不存在就建"""
     p = notebook.root() / notebook.ALBUM / datetime.date.today().isoformat()
     p.mkdir(parents=True, exist_ok=True)
     return p
 
 
 def _target_path(name) -> pathlib.Path:
-    """校验 name 并落到当天相册目录, 不合法抛 ValueError。
-
-    不校验的话 name 会原样拼进路径: None 写出一个叫 "None" 的文件,
-    "../../x.png" 写到 album 外面。
-    """
+    """校验name是否合法"""
     if not isinstance(name, str) or not name.strip():
         raise ValueError("name 不能为空")
     safe = name.strip()
@@ -54,9 +50,7 @@ def _target_path(name) -> pathlib.Path:
 
 
 def _write_image(path: pathlib.Path, img) -> tuple[bool, str]:
-    """不用 cv2.imwrite: 它走窄字符 fopen, 按 ANSI 代码页解释路径,
-    中文名返回 False 且不抛异常。imencode + ndarray.tofile 走宽字符 API。
-    """
+    """把摄像头画面保存进相册"""
     ext = _ENCODE_EXT.get(path.suffix.lower())
     if ext is None:
         return (False, f"不支持的图片格式: {path.suffix}")
@@ -107,7 +101,6 @@ def get_cameras() -> list:
 
 
 def save_camera(index, backend, name: str) -> tuple[bool, str]:
-    """先校验名称再开设备。cap 必须 release: DShow 设备在 Windows 上是独占的。"""
     try:
         idx = int(index)
         bkd = int(backend)
@@ -122,8 +115,7 @@ def save_camera(index, backend, name: str) -> tuple[bool, str]:
     try:
         if not cap.isOpened():
             return (False, f"无法打开摄像头(也许没连上?)索引: {idx} 后端: {bkd}")
-        # 摄像头刚上电时前几次 read 往往拿不到帧(MSMF 报 OnReadSample 失败),
-        # 这是设备还在预热, 不是坏了。等一会儿多读几次, 取第一次成功的。
+            #设备预热需要一定时间zwz
         img = None
         for _ in range(_READ_TRIES):
             ret, frame = cap.read()
