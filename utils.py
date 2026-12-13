@@ -1,6 +1,8 @@
 import threading
 import queue
 import typing
+import re
+import yaml
 import win32gui
 import win32process
 import psutil
@@ -121,3 +123,54 @@ def persona_loader(mode:typing.Literal["distribute","source"],rp_prompt:str) -> 
     else:
         persona = rp_prompt
     return persona
+
+_FM_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)^---[ \t]*\r?\n?", re.S | re.M)
+_H2_RE = re.compile(r"^##[ \t]+(.+?)[ \t]*$", re.M)
+
+
+def split_front_matter(text:str) -> tuple[dict, str]:
+    """把 Markdown 的 YAML front matter 与正文分开, 返回 (meta, body)
+    """
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    m = _FM_RE.match(text)
+    if not m:
+        return {}, text
+    try:
+        meta = yaml.safe_load(m.group(1)) or {}
+    except yaml.YAMLError:
+        return {}, text
+    if not isinstance(meta, dict):
+        return {}, text
+    return meta, text[m.end():]
+
+
+def _mask_code_blocks(body:str) -> str:
+    """把围栏代码块整段换成等长空白(保留换行符) | 以避免分割错误
+    """
+    buf = list(body)
+    in_fence = False
+    pos = 0
+    for line in body.splitlines(keepends=True):
+        stripped = line.lstrip()
+        toggles = stripped.startswith("```") or stripped.startswith("~~~")
+        if toggles:
+            in_fence = not in_fence
+        if toggles or in_fence:
+            for i in range(pos, pos + len(line)):
+                if buf[i] not in "\r\n":
+                    buf[i] = " "
+        pos += len(line)
+    return "".join(buf)
+
+
+def split_sections(body:str) -> dict:
+    """二级标题切分器 | 返回{"title":data}"""
+    masked = _mask_code_blocks(body)
+    marks = list(_H2_RE.finditer(masked))
+    out = {}
+    for i, m in enumerate(marks):
+        start = m.end()
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(body)
+        out[m.group(1).strip()] = body[start:end].strip()
+    return out

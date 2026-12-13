@@ -115,7 +115,7 @@ def save_camera(index, backend, name: str) -> tuple[bool, str]:
     try:
         if not cap.isOpened():
             return (False, f"无法打开摄像头(也许没连上?)索引: {idx} 后端: {bkd}")
-            #设备预热需要一定时间zwz
+        #设备预热需要一定时间zwz
         img = None
         for _ in range(_READ_TRIES):
             ret, frame = cap.read()
