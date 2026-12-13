@@ -117,13 +117,6 @@ def internal_file_pointer(path:typing.Union[pathlib.Path,str]) -> list:
     else:
         return [False,rel2abs_convertor(path)]
 
-def persona_loader(mode:typing.Literal["distribute","source"],rp_prompt:str) -> str:
-    if mode == "distribute" and rp_prompt == "":
-        persona = internal_file_pointer("./persona.txt")[1].read_text(encoding="utf-8")
-    else:
-        persona = rp_prompt
-    return persona
-
 _FM_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)^---[ \t]*\r?\n?", re.S | re.M)
 _H2_RE = re.compile(r"^##[ \t]+(.+?)[ \t]*$", re.M)
 

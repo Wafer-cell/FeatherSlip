@@ -1,5 +1,3 @@
-config_type: "distribute"
----
 core:
   url: "https://api.example.com/"
   key: "sk-example"
@@ -12,6 +10,5 @@ core:
   # context_window: 1000000
 ---
 optional:
-  rp_prompt: ""
   notification_level: "essential"
   idle_timeout: 0 
