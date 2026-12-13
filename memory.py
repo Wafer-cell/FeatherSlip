@@ -26,6 +26,30 @@ META_DATA = str(utils.rel2abs_convertor("./metadata.json")) #存放一些元数�
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+def atomic_dump(path: str, data):
+    """对外的原子写。外部模块(如人格切换)需要落盘 metadata, 不要直接用 _atomic_dump。"""
+    _atomic_dump(path, data)
+
+
+def load_meta_file() -> dict:
+    """对外的 metadata 读取。返回的是副本, 调用方改了不会影响磁盘。"""
+    return _load_meta_file()
+
+
+def set_default(alter_id: str) -> dict:
+    """把当前人格写进 metadata.default, 返回写盘后的完整 metadata。
+
+    alter_id 传空串等于清除选择, 下次启动会重新问一遍。
+    """
+    meta = _load_meta_file()
+    if alter_id:
+        meta["default"] = alter_id
+    else:
+        meta.pop("default", None)
+    _atomic_dump(META_DATA, meta)
+    return meta
+
+
 def _atomic_dump(path: str, data):
     """先写临时文件再替换, 避免中途失败留下半截 JSON"""
     tmp = path + ".tmp"

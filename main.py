@@ -66,9 +66,8 @@ else:
 if os.path.exists(utils.rel2abs_convertor("./config.yaml")):
     with open(utils.rel2abs_convertor("./config.yaml"), "r", encoding="utf-8") as f:
         con = [x for x in yaml.safe_load_all(f)]
-        con_core = con[1]["core"]
-        con_mode = con[0]["config_type"]
-        con_optional = con[2]["optional"]
+        con_core = con[0]["core"]
+        con_optional = con[1]["optional"]
         utils.data_manager.set_idle_timeout(con_optional.get("idle_timeout", 0))
         global_header = {'Accept': 'application/json','Authorization': f'Bearer {con_core["key"]}'}
         json_header = dict(global_header)
@@ -1619,20 +1618,34 @@ def shell_worker_shutdown():
     root.info(f"已请求 shell_worker 退出({level}), 返回 {res.status_code}, 它将在3s后自行结束")
     return f"kill sent: {level}"
 
-def alter_switch():
-    if "default" not in memorizer.metadata.keys() or memorizer.metadata["default"] == "":
-        print("alter switch | 人格选择 ")
-        counter = 0
-        for line in alt_switch.get_alters():
-            print(f"[{counter}]" + line)
-            counter += 1
-        dat = input("请选择序号: \n>")
-        num = int(dat) if isinstance(dat,int) or isinstance(dat,float) else -1
-        if num == -1:
-            print(f"非正常输入: {dat}")
-            return False
-        else:
-            
+def alter_switch() -> str:
+    """没有 default 时选一次 alter, 写进 metadata 后返回 id; 失败返回空串。
+    """
+    keys = list(alt_switch.readed_alters)
+    if not keys:
+        print("alter switch | alter_storage 里没有可用的角色卡")
+        return ""
+
+    print("alter switch | 人格选择")
+    for i, line in enumerate(alt_switch.get_alters()):
+        print(f"[{i}]{line}")
+
+    try:
+        num = int(input("请选择序号: \n>").strip())
+        print("\n")
+    except ValueError:
+        print("非正常输入")
+        return ""
+
+    if not 0 <= num < len(keys):
+        print(f"序号越界: {num}, 只有 0~{len(keys) - 1}")
+        return ""
+
+    name = keys[num]
+    memory.set_default(name)
+    print(f"已选择 {name}, 下次启动生效")
+    return name
+
 
 def main():
     global messages, pending, pos_data
@@ -1644,7 +1657,12 @@ def main():
     praser.add_argument("--debug",action="store_true",help="启用调试模式")
     praser.add_argument("--chatroom",action="store",default=None,help="启用聊天室, 值为本实例在 chatroom.yaml 里的 id; 不传则不启用")
     praser.add_argument("--chatroom_base",action="store",default=None,help="聊天室服务端地址, 默认 http://127.0.0.1:8000")
+    praser.add_argument("--alter_clean",action="store_true",default=None,help="传入后重置默认人格(需重新选择)")
     args = praser.parse_args()
+    if args.alter_clean:
+        memorizer.metadata = memory.set_default("")
+        print("已清理")
+        return
     root.info(_useless_but_nice_splash())
     root.info("FeatherSlip CLI - Log")
     if args.session is not None:
@@ -1681,6 +1699,9 @@ def main():
     os.system("cls")
     print(_useless_but_nice_splash())
     print(f"FeatherSlip CLI \n\nExperimental Harness \n\n{"═" * renderer.CON_LINE_LEN}\n")
+    if not memorizer.metadata.get("default"):
+        alter_switch()
+        return
     shell_worker_handler()
     proc_thread = threading.Thread(target=process,daemon=True)
     proc_thread.start()
