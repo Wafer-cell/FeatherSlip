@@ -4,6 +4,12 @@ core:
   url: "https://api.example.com/"
   key: "sk-example"
   model: "example"
+  # 可选。web_search / web_fetch 的服务端: 默认沿用上面的 url。
+  # 换到不提供这两个接口的服务商时, 在这里单独指向提供方(写到根路径, 不含 /v1)。
+  # tool_url: "https://api.deepseek.com/"
+  # tool_key: "sk-example"
+  # 可选。context_window: 服务商的 /models 不报窗口大小时手写一个, 单位 token。
+  # context_window: 1000000
 ---
 optional:
   rp_prompt: ""

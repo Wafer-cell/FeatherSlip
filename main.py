@@ -617,13 +617,29 @@ def handle_index(collect,messages:list):
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": memorizer.export_index()})
     return messages
 
+def _tool_base() -> str:
+    """web 工具(search / fetch)所在的服务端。
+    """
+    return (con_core.get("tool_url") or con_core["url"]).rstrip("/")
+
+def _tool_header() -> dict:
+    key = con_core.get("tool_key") or con_core["key"]
+    return {
+        "Accept": "application/json",
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+
 def _tool_endpoint(name:str) -> str:
-    return con_core["url"].rstrip("/") + "/v1/tools/" + name
+    base = _tool_base()
+    if base.endswith("/v1"):
+        return base + "/tools/" + name
+    return base + "/v1/tools/" + name
 
 def _post_tool(name:str, payload:dict):
     target = _tool_endpoint(name)
     try:
-        res = requests.post(target, data=json.dumps(payload), headers=json_header, timeout=30)
+        res = requests.post(target, data=json.dumps(payload), headers=_tool_header(), timeout=30)
     except Exception as e:
         return None, f"请求 {target} 失败: {e}"
     if res.status_code != 200:
@@ -932,21 +948,41 @@ def scroll_process(collect,messages:list):
     return messages
 
 def balance_process(collect,messages:list):
-    result = ""
-    if "deepseek.com" in con_core["url"]:
+    host = (urllib.parse.urlsplit(con_core["url"]).hostname or "").lower()
+    if host.endswith("deepseek.com"):
         url = "https://api.deepseek.com/user/balance"
-        payload = {}
-        data = requests.request("GET",url,headers=global_header,data=payload)
-        _data = json.loads(data.text)["balance_infos"][0]
-        currency = _data["currency"]
-        total = _data["total_balance"]
-        result = f"用户API当前剩余余额: {total} {currency}"
+        try:
+            res = requests.get(url, headers=global_header, timeout=15)
+        except Exception as e:
+            result = f"查询余额失败: {type(e).__name__}: {e}"
+        else:
+            if res.status_code != 200:
+                result = f"{url} 返回 {res.status_code}: {res.text[:200]}"
+            else:
+                try:
+                    info = json.loads(res.text)["balance_infos"][0]
+                    result = f"用户API当前剩余余额: {info['total_balance']} {info['currency']}"
+                except (KeyError, IndexError, TypeError, ValueError) as e:
+                    result = f"余额接口返回了意外结构({type(e).__name__}): {res.text[:200]}"
     else:
-        result = f"当前API端点: {con_core["url"]} 暂时无法查询余额"
+        result = f"当前API端点: {con_core['url']} 没有余额查询接口(现只支持 DeepSeek 的 /user/balance)"
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content":result})
     return messages
 
 _context_window_cache = None
+
+# /models 不带 context_window 字段的服务端(百炼就是这样)按模型名兜底。
+# 只放确认过的值: 写错了 /cost 的占用比例会跟着骗人。
+_CONTEXT_WINDOW_FALLBACK = (
+    ("qwen3.8-omni-flash", 1000000),
+)
+
+
+def _fallback_context_window(model:str):
+    for name, size in _CONTEXT_WINDOW_FALLBACK:
+        if name in model:
+            return size
+    return None
 
 def _models_endpoint() -> str:
     parts = urllib.parse.urlsplit(con_core["url"])
@@ -954,21 +990,35 @@ def _models_endpoint() -> str:
     return f"{parts.scheme}://{parts.netloc}{path}/models"
 
 def _get_context_window():
+    """窗口大小: config 里写死的 > /models 报的 > 内置表。
+    """
     global _context_window_cache
     if isinstance(_context_window_cache, int):
         return _context_window_cache, ""
+    model = con_core["model"]
+    pinned = con_core.get("context_window")
+    if isinstance(pinned, int) and pinned > 0:
+        _context_window_cache = pinned
+        return pinned, ""
     target = _models_endpoint()
     try:
         res = requests.get(target, headers=global_header, timeout=10)
     except Exception as e:
+        fb = _fallback_context_window(model)
+        if fb:
+            _context_window_cache = fb
+            return fb, f"{target} 请求失败({e}), 用的是内置值 {fb}"
         return None, f"{target} 请求失败: {e}"
     if res.status_code != 200:
+        fb = _fallback_context_window(model)
+        if fb:
+            _context_window_cache = fb
+            return fb, f"{target} 返回 {res.status_code}, 用的是内置值 {fb}"
         return None, f"{target} 返回 {res.status_code}"
     try:
         data = res.json()
     except Exception:
         return None, f"{target} 返回非JSON: {res.text[:200]}"
-    model = con_core["model"]
     for m in data.get("data", []):
         if m.get("id") != model:
             continue
@@ -976,7 +1026,15 @@ def _get_context_window():
         if isinstance(cw, int):
             _context_window_cache = cw
             return cw, ""
+        fb = _fallback_context_window(model)
+        if fb:
+            _context_window_cache = fb
+            return fb, f"{model} 的 /models 条目没有 context_window, 用的是内置值 {fb}"
         return None, f"模型 {model} 条目里没有 context_window 字段, 实有字段: {list(m.keys())}"
+    fb = _fallback_context_window(model)
+    if fb:
+        _context_window_cache = fb
+        return fb, f"{target} 未列出模型 {model}, 用的是内置值 {fb}"
     return None, f"{target} 未列出模型 {model}"
 
 def _count_tokens(messages:list) -> int:
