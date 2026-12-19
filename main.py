@@ -85,7 +85,11 @@ if not os.path.exists(utils.rel2abs_convertor("LICENSE")):
     with open(utils.rel2abs_convertor("LICENSE"),"w",encoding="utf-8") as f:
         f.write(data)
 
-client = openai.OpenAI(api_key=con_core["key"], base_url=con_core["url"])
+client = openai.OpenAI(
+    api_key=con_core["key"],
+    base_url=con_core["url"],
+    timeout=openai.Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0),
+)
 
 memorizer = memory.MemoryManager(client,con_core,0) 
 
