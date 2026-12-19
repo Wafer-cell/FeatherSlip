@@ -231,6 +231,21 @@ def status():
     }
 
 
+_SERVER = None
+
+
+def _close_server(delay: float = 0.3):
+    time.sleep(delay)
+    if _SERVER is not None:
+        _SERVER.should_exit = True
+
+
+@app.post("/shutdown")
+def shutdown():
+    threading.Thread(target=_close_server, daemon=True).start()
+    return {"ok": True}
+
+
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     pid = ws.query_params.get("as", "")
@@ -262,4 +277,6 @@ if __name__ == "__main__":
     import uvicorn
     print("[chatroom] %d 参与者 %s" % (len(PART), list(PART)))
     print("[chatroom] %d 房间 %s" % (len(ROOMS), list(ROOMS)))
-    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
+    _SERVER = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=8000,
+                                            log_level="warning", timeout_graceful_shutdown=3))
+    _SERVER.run()
