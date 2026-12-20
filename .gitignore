@@ -25,9 +25,7 @@ plugins/*/
 models/
 memgraph/
 fetch_model.py
-cargo/*
-!cargo/chatroom/
-cargo/chatroom/config/chatroom.yaml
+cargo/
 build/
 dist/
 FeatherSlip.spec
