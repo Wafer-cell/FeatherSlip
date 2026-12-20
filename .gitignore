@@ -26,6 +26,7 @@ models/
 memgraph/
 fetch_model.py
 cargo/
+!cargo/chatroom
 build/
 dist/
 FeatherSlip.spec
