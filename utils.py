@@ -9,6 +9,8 @@ import psutil
 import sys
 import msvcrt
 import pathlib
+import json
+import os
 
 class data:
     def __init__(self):
@@ -167,3 +169,55 @@ def split_sections(body:str) -> dict:
         end = marks[i + 1].start() if i + 1 < len(marks) else len(body)
         out[m.group(1).strip()] = body[start:end].strip()
     return out
+
+#extrenal things
+
+metadata_path = str(rel2abs_convertor("./metadata.json"))
+
+def atomic_dump(path: str, data):
+    """对外的原子写。外部模块(如人格切换)需要落盘 metadata, 不要直接用 _atomic_dump。"""
+    _atomic_dump(path, data)
+
+
+def load_meta_file() -> dict:
+    """对外的 metadata 读取。返回的是副本, 调用方改了不会影响磁盘。"""
+    return _load_meta_file()
+
+
+def set_default(alter_id: str) -> dict:
+    """把当前人格写进 metadata.default, 返回写盘后的完整 metadata。
+
+    alter_id 传空串等于清除选择, 下次启动会重新问一遍。
+    """
+    meta = _load_meta_file()
+    if alter_id:
+        meta["default"] = alter_id
+    else:
+        meta.pop("default", None)
+    _atomic_dump(metadata_path, meta)
+    return meta
+
+def set_colormap(color_map:dict) -> dict:
+    meta = _load_meta_file()
+    meta["colormap"] = color_map
+    _atomic_dump(metadata_path,meta)
+    return meta
+
+def _atomic_dump(path: str, data):
+    """先写临时文件再替换, 避免中途失败留下半截 JSON"""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def _load_meta_file() -> dict:
+    """读 metadata.json; 损坏或缺失一律当空字典"""
+    try:
+        with open(metadata_path, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+        return meta if isinstance(meta, dict) else {}
+    except (json.JSONDecodeError, OSError):
+        return {}

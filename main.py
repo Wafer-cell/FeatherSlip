@@ -791,7 +791,6 @@ def handle_mem_camera(collect,messages:list):
     path = params.get("path")
     index = params.get("index")
     backend = params.get("backend")
-    # 0 是假值, 而索引 0 恰恰是最常见的那台
     if path:
         suc,detail = mem_camera.save_local(path,name)
     elif index is not None and backend is not None:
@@ -1646,7 +1645,7 @@ def alter_switch() -> str:
         return ""
 
     name = keys[num]
-    memory.set_default(name)
+    utils.set_default(name)
     print(f"已选择 {name}, 下次启动生效")
     return name
 
@@ -1664,7 +1663,7 @@ def main():
     praser.add_argument("--alter_clean",action="store_true",default=None,help="传入后重置默认人格(需重新选择)")
     args = praser.parse_args()
     if args.alter_clean:
-        memorizer.metadata = memory.set_default("")
+        memorizer.metadata = utils.set_default("")
         print("已清理")
         return
     root.info(_useless_but_nice_splash())

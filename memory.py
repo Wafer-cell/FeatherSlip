@@ -5,11 +5,8 @@ import copy
 import re
 import hashlib
 import datetime
-
 import logging
-
 import openai
-
 import utils
 
 log = logging.getLogger("memory")
@@ -22,43 +19,7 @@ RAW_TOOL_LIMIT = 12       # 单条事件最多挂几段工具执行记录(调用
 MEMORY_PATH = str(utils.rel2abs_convertor("./memory.json"))
 CURSOR_PATH = str(utils.rel2abs_convertor("./memory_cursor.json"))   # 归档游标: 上次归档到第几条 + 尾部哈希用于对齐
 CURSOR_TAIL = 16          # 存最近多少条的哈希做对齐校验
-META_DATA = str(utils.rel2abs_convertor("./metadata.json")) #存放一些元数据的地方
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
-def atomic_dump(path: str, data):
-    """对外的原子写。外部模块(如人格切换)需要落盘 metadata, 不要直接用 _atomic_dump。"""
-    _atomic_dump(path, data)
-
-
-def load_meta_file() -> dict:
-    """对外的 metadata 读取。返回的是副本, 调用方改了不会影响磁盘。"""
-    return _load_meta_file()
-
-
-def set_default(alter_id: str) -> dict:
-    """把当前人格写进 metadata.default, 返回写盘后的完整 metadata。
-
-    alter_id 传空串等于清除选择, 下次启动会重新问一遍。
-    """
-    meta = _load_meta_file()
-    if alter_id:
-        meta["default"] = alter_id
-    else:
-        meta.pop("default", None)
-    _atomic_dump(META_DATA, meta)
-    return meta
-
-
-def _atomic_dump(path: str, data):
-    """先写临时文件再替换, 避免中途失败留下半截 JSON"""
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-
 
 def _msg_hash(seg: dict) -> str:
     raw = f"{seg.get('role')}\x00{seg.get('content')}"
@@ -80,21 +41,10 @@ def _raw_path(date: str, session: int) -> str:
         return os.path.join(RAW_DIR, f"{date}.json")
     return os.path.join(RAW_DIR, f"{date}_session_{session}.json")
 
-
-def _load_meta_file() -> dict:
-    """读 metadata.json; 损坏或缺失一律当空字典"""
-    try:
-        with open(META_DATA, "r", encoding="utf-8") as f:
-            meta = json.load(f)
-        return meta if isinstance(meta, dict) else {}
-    except (json.JSONDecodeError, OSError):
-        return {}
-
-
 def allocate_session() -> int:
     """新开一轮: 取当日已用最大值 +1 并回写, 同时把 current 记成本次编号"""
     today = datetime.date.today().isoformat()
-    meta = _load_meta_file()
+    meta = utils.load_meta_file()
     sessions = meta.get("sessions")
     if not isinstance(sessions, dict):
         sessions = {}
@@ -104,7 +54,7 @@ def allocate_session() -> int:
         last = -1
     sessions[today] = last + 1
     meta["current"] = sessions[today]
-    _atomic_dump(META_DATA, meta)
+    utils.atomic_dump(utils.metadata_path, meta)
     log.info(f"新开会话: {today} s{sessions[today]}")
     return sessions[today]
 
@@ -113,7 +63,7 @@ def resume_session() -> int:
     """纳洛酮恢复: 沿用崩溃那轮的会话编号, 不递增也不写盘。
     新开的号会落在新的 raw 池里, 而恢复出来的上下文属于崩溃那轮的事件,
     两者混在一起就是又一份割裂的归档"""
-    meta = _load_meta_file()
+    meta = utils.load_meta_file()
     cur = meta.get("current")
     log.debug(f"resume_session: metadata.current={cur!r}")
     if isinstance(cur, bool) or not isinstance(cur, int) or cur < 0:
@@ -135,30 +85,18 @@ class MemoryManager:
     def __init__(self, client: openai.OpenAI, core_config: dict, session: int):
         os.makedirs(RAW_DIR, exist_ok=True)
         if not os.path.exists(MEMORY_PATH):
-            _atomic_dump(MEMORY_PATH, {})
+            utils.atomic_dump(MEMORY_PATH, {})
         self.client = client
         self.core_config = core_config
         self.memory = self._load_disk()
-        self.metadata = self._load_meta()
+        self.metadata = utils.load_meta_file()
         self.session = session
-
-    # ---------- 磁盘 ----------
 
     @staticmethod
     def _load_disk() -> dict:
         """始终以磁盘为准: 外部删除/回滚后内存里的旧状态不会把数据写回去"""
         try:
             with open(MEMORY_PATH, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            return data if isinstance(data, dict) else {}
-        except (json.JSONDecodeError, OSError):
-            return {}
-
-    @staticmethod
-    def _load_meta() -> dict:
-        """从磁盘加载元数据"""
-        try:
-            with open(META_DATA, "r", encoding="utf-8") as f:
                 data = json.load(f)
             return data if isinstance(data, dict) else {}
         except (json.JSONDecodeError, OSError):
@@ -186,7 +124,7 @@ class MemoryManager:
     @staticmethod
     def _save_cursor(flat: list) -> None:
         tail = [_msg_hash(seg) for seg in flat[-CURSOR_TAIL:]]
-        _atomic_dump(CURSOR_PATH, {"last_len": len(flat), "tail": tail})
+        utils.atomic_dump(CURSOR_PATH, {"last_len": len(flat), "tail": tail})
 
     @staticmethod
     def _resolve_start(flat: list, cursor) -> int:
@@ -426,7 +364,7 @@ class MemoryManager:
                  f"池 {pool_before}→{len(pool)} 段(+{len(pool) - pool_before}), 引用 {len(refs)} 个")
         if refs and max(refs) >= len(pool):
             log.error(f"raw 引用越界: 最大引用 {max(refs)}, 池只有 {len(pool)} 段")
-        _atomic_dump(path, pool)
+        utils.atomic_dump(path, pool)
 
     def _commit(self, disk: dict, date: str, events: list) -> None:
         """把本次产出合进调用方持有的那份 disk 并落盘"""
@@ -438,7 +376,7 @@ class MemoryManager:
             if isinstance(ev, dict):
                 ev["session"] = self.session
         existing.extend(events)
-        _atomic_dump(MEMORY_PATH, disk)
+        utils.atomic_dump(MEMORY_PATH, disk)
         self.memory = disk
         log.info(f"归档落盘 {date}: 本次 {len(events)} 条, 当日共 {len(existing)} 条 (session={self.session})")
 
