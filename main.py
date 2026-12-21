@@ -1421,6 +1421,8 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
 
 COMMAND_HELP = (
     ("/help", "列出所有命令"),
+    ("/chat", "进入聊天模式: 输入行直接发到 FeatherChat(不再阻塞主循环)"),
+    ("/leave", "退出聊天模式"),
     ("/cost", "查看上下文 token 占用"),
     ("/session", "查看当前会话编号"),
     ("/dump", "把当前上下文写成 Naloxone 文件"),
@@ -1429,6 +1431,89 @@ COMMAND_HELP = (
     ("/exit", "退出, 本次不写 dump"),
     ("/restart", "重启FeatherSlip, 会自动恢复上下文"),
 )
+
+
+_CHAT_STOP = threading.Event()
+_CHAT_PRINT_LOCK = threading.Lock()
+
+
+def _chat_print_line(m:dict):
+    """聊天模式里打一行消息。\r\033[K 先把当前输入行擦掉再打印。"""
+    ts = time.strftime("%H:%M:%S", time.localtime(m.get("ts") or 0))
+    who = m.get("sender") or "?"
+    body = (m.get("body") or "").replace("\r", " ").replace("\n", " ")
+    line = "\033[2m%s\033[0m %s  %s" % (ts, who, body)
+    with _CHAT_PRINT_LOCK:
+        sys.stdout.write("\r\033[K" + line + "\n")
+        sys.stdout.flush()
+
+
+def _chat_display_loop(adapter):
+    while not _CHAT_STOP.is_set():
+        try:
+            msgs = adapter.drain(100)
+        except Exception:
+            root.exception("chat 显示线程 drain 失败")
+            msgs = []
+        for m in msgs:
+            _chat_print_line(m)
+        _CHAT_STOP.wait(0.15)
+
+
+def chat_mode_enter() -> str:
+    """进入聊天模式。
+
+    以前这里是直接 client.main(): 一个 input() 死循环, 把主循环(= 唯一能读
+    标准输入、能收 active_send 的那条线程)整个卡住, @ 了也醒不过来。
+    现在主循环自己就是聊天模式的输入行 reader, 这里只起一条显示线程。
+    """
+    adapter = active_send.start_chatroom_watcher()
+    if adapter is None:
+        return "聊天室不可用: 没有 chat id, 或者 chatroom server 连不上"
+    if utils.in_chat_mode.is_set():
+        return "已在聊天模式"
+    adapter.drain(1000)          # 丢掉进聊天模式之前攒下的旧消息, 免得一进来刷屏
+    _CHAT_STOP.clear()
+    threading.Thread(target=_chat_display_loop, args=(adapter,), daemon=True,
+                     name="chat-display").start()
+    utils.in_chat_mode.set()
+    try:
+        st = adapter.status() or {}
+        seq = int(st.get("seq") or 0)
+        for m in adapter.history(after=max(0, seq - 15), limit=20):
+            _chat_print_line(m)
+    except Exception:
+        root.exception("聊天模式: 拉历史失败")
+    return "已进入聊天模式: 直接打字发送(@某人 可指定对象), /leave 退出"
+
+
+def chat_mode_exit() -> str:
+    if not utils.in_chat_mode.is_set():
+        return "当前不在聊天模式"
+    utils.in_chat_mode.clear()
+    _CHAT_STOP.set()
+    return "已退出聊天模式"
+
+
+def _chat_send_line(text:str):
+    """聊天模式里主循环收到的一行 -> 发到聊天室。跟在 client 里那一套 @ 解析一致。"""
+    adapter = active_send.start_chatroom_watcher()
+    if adapter is None:
+        print("[chat] 聊天室不可用", flush=True)
+        return
+    to = "*"
+    try:
+        parts = (adapter.status() or {}).get("participants") or []
+    except Exception:
+        parts = []
+    atted = [p for p in parts if ("@" + p) in text]
+    if atted:
+        to = atted
+    seq = adapter.send(text, to=to)
+    if seq:
+        _chat_print_line({"ts": time.time(), "sender": adapter.ID, "body": text})
+    else:
+        print("[chat] 发送失败", flush=True)
 
 
 def command_dispatcher(command:str) -> str:
@@ -1527,11 +1612,11 @@ def command_dispatcher(command:str) -> str:
         return "consumed"
 
     if com == "chat":
-        utils.in_chat_mode.set()
-        say("将进入FeatherChat, 当前屏幕会被清空(聊天记录继承)")
-        time.sleep(2)
-        client.main()
-        utils.in_chat_mode.clear()
+        say(chat_mode_enter())
+        return "consumed"
+
+    if com == "leave":
+        say(chat_mode_exit())
         return "consumed"
 
     say(f"未知命令: /{com} , 试试 /help")
@@ -1735,12 +1820,17 @@ def main():
     try:
         while True:
             if utils.backend_ready.is_set():
-                dat = utils.customized_input(">")
+                dat = utils.customized_input("[chat]> " if utils.in_chat_mode.is_set() else ">")
                 utils.backend_ready.clear()
                 if dat == "":
                     root.debug(f"full messages: {str(messages)}")
                     root.info("已退出")
                     break
+                if utils.in_chat_mode.is_set() and utils.input_source == "user" and not dat.startswith("/"):
+                    # 聊天模式: 用户敲的行是聊天消息, 不进模型上下文
+                    _chat_send_line(dat)
+                    utils.backend_ready.set()
+                    continue
                 if dat.startswith("/"):
                     verdict = command_dispatcher(dat)
                     if verdict == "exit":
