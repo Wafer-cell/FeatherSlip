@@ -1421,7 +1421,7 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
 
 COMMAND_HELP = (
     ("/help", "列出所有命令"),
-    ("/chat", "进入聊天模式: 输入行直接发到 FeatherChat(不再阻塞主循环)"),
+    ("/chat", "进入聊天模式: /chat [uid] [昵称], 首次会走注册UI; 输入行直接发到 FeatherChat"),
     ("/leave", "退出聊天模式"),
     ("/cost", "查看上下文 token 占用"),
     ("/session", "查看当前会话编号"),
@@ -1435,6 +1435,7 @@ COMMAND_HELP = (
 
 _CHAT_STOP = threading.Event()
 _CHAT_PRINT_LOCK = threading.Lock()
+_CHAT_USER_ADAPTER = None          # 聊天模式里"你"用的身份(和 agent 的 rain 分开)
 
 
 def _chat_print_line(m:dict):
@@ -1460,8 +1461,42 @@ def _chat_display_loop(adapter):
         _CHAT_STOP.wait(0.15)
 
 
-def chat_mode_enter() -> str:
-    """进入聊天模式。
+def _chat_login(arg:str) -> str:
+    """聊天模式的身份, 沿用 client.main() 那套注册UI: 输 uid + 昵称, POST /register。
+
+    不能拿 agent 自己的 adapter 发: server 推消息时会过滤掉 sender 本人
+    (server.py _push 里 targets = [p for p in pool if p != msg["sender"]]),
+    自己发的消息对方收不到, 自己也收不到。
+    """
+    global _CHAT_USER_ADAPTER
+    if _CHAT_USER_ADAPTER is not None:
+        return ""
+    parts = arg.split()
+    if parts:
+        uid = parts[0].strip()
+        name = " ".join(parts[1:]).strip() or uid
+    else:
+        console.simple_typer("FeatherChat - Integrated\n\n请注册or登录\n\n")
+        try:
+            uid = input("用户名(自定义ID): ").strip()
+            name = input("\n昵称(会显示出来的名字): ").strip() or uid
+        except (EOFError, KeyboardInterrupt):
+            return "已取消"
+    if not uid:
+        return "用户名不能为空"
+    if uid == active_send.CHATROOM_ID:
+        return "%s 是 agent 自己的 ID, 换一个" % uid
+    ua = fs_client.FsAdapter(uid, base=fs_client.DEFAULT_BASE, visible_name=name)
+    if not ua.register():
+        return "注册失败: chatroom server 连不上"
+    ua.on_poke = lambda m, a=ua: a.q.put(m)   # 别人 @ 你 也走显示, 不去唤醒模型
+    ua.start()
+    _CHAT_USER_ADAPTER = ua
+    return ""
+
+
+def chat_mode_enter(arg:str = "") -> str:
+    """进入聊天模式, 参数是聊天身份: /chat 或 /chat <uid> [昵称]。
 
     以前这里是直接 client.main(): 一个 input() 死循环, 把主循环(= 唯一能读
     标准输入、能收 active_send 的那条线程)整个卡住, @ 了也醒不过来。
@@ -1472,19 +1507,23 @@ def chat_mode_enter() -> str:
         return "聊天室不可用: 没有 chat id, 或者 chatroom server 连不上"
     if utils.in_chat_mode.is_set():
         return "已在聊天模式"
-    adapter.drain(1000)          # 丢掉进聊天模式之前攒下的旧消息, 免得一进来刷屏
+    err = _chat_login(arg)
+    if err:
+        return err
+    ua = _CHAT_USER_ADAPTER
+    ua.drain(1000)               # 丢掉进聊天模式之前攒下的旧消息, 免得一进来刷屏
     _CHAT_STOP.clear()
-    threading.Thread(target=_chat_display_loop, args=(adapter,), daemon=True,
+    threading.Thread(target=_chat_display_loop, args=(ua,), daemon=True,
                      name="chat-display").start()
     utils.in_chat_mode.set()
     try:
-        st = adapter.status() or {}
+        st = ua.status() or {}
         seq = int(st.get("seq") or 0)
-        for m in adapter.history(after=max(0, seq - 15), limit=20):
+        for m in ua.history(after=max(0, seq - 15), limit=20):
             _chat_print_line(m)
     except Exception:
         root.exception("聊天模式: 拉历史失败")
-    return "已进入聊天模式: 直接打字发送(@某人 可指定对象), /leave 退出"
+    return "已进入聊天模式(%s): 直接打字发送(@某人 可指定对象), /leave 退出" % ua.ID
 
 
 def chat_mode_exit() -> str:
@@ -1497,21 +1536,21 @@ def chat_mode_exit() -> str:
 
 def _chat_send_line(text:str):
     """聊天模式里主循环收到的一行 -> 发到聊天室。跟在 client 里那一套 @ 解析一致。"""
-    adapter = active_send.start_chatroom_watcher()
-    if adapter is None:
-        print("[chat] 聊天室不可用", flush=True)
+    ua = _CHAT_USER_ADAPTER
+    if ua is None:
+        print("[chat] 还没有聊天身份, 先 /chat", flush=True)
         return
     to = "*"
     try:
-        parts = (adapter.status() or {}).get("participants") or []
+        parts = (ua.status() or {}).get("participants") or []
     except Exception:
         parts = []
     atted = [p for p in parts if ("@" + p) in text]
     if atted:
         to = atted
-    seq = adapter.send(text, to=to)
+    seq = ua.send(text, to=to)
     if seq:
-        _chat_print_line({"ts": time.time(), "sender": adapter.ID, "body": text})
+        _chat_print_line({"ts": time.time(), "sender": ua.ID, "body": text})
     else:
         print("[chat] 发送失败", flush=True)
 
@@ -1612,7 +1651,7 @@ def command_dispatcher(command:str) -> str:
         return "consumed"
 
     if com == "chat":
-        say(chat_mode_enter())
+        say(chat_mode_enter(arg))
         return "consumed"
 
     if com == "leave":
