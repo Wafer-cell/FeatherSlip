@@ -10,17 +10,14 @@ import os
 import queue
 import sys
 import threading
-
+import FeatherChat
 import utils
-
-#可用环境变量也可使用参数控制实例ID
-CHATROOM_ID = os.environ.get("FS_CHATROOM_ID", "") 
-CHATROOM_BASE = os.environ.get("FS_CHATROOM_BASE", "http://127.0.0.1:8000")
+import requests
 POLL_INTERVAL = 0.1          
 FOCUS_WAIT_TICKS = 3000      
 REASON_BODY_MAX = 260        
-PAUSE_MAX_AGE = 5.0 #消息时效
-
+PAUSE_MAX_AGE = 5.0
+DEFAULT_BASE = "http://127.0.0.1:8000"
 
 def window_key() -> str:
     """
@@ -87,25 +84,9 @@ def _fire(reason: str):
     while utils.backend_ready.is_set():
         time.sleep(0.05)
 
-#chatroom中断部分函数
-
-def _chatroom_dir():
-    d = os.path.dirname(os.path.abspath(__file__))
-    for _ in range(4):
-        cand = os.path.join(d, "cargo", "chatroom")
-        if os.path.isfile(os.path.join(cand, "chatroom_client.py")):
-            return cand
-        up = os.path.dirname(d)
-        if up == d:
-            break
-        d = up
-    return None
-
-
 _chatroom_adapter = None
-#锁
 _chatroom_lock = threading.Lock()
-REASON_MERGE_CHARS = 780      # 合并后的信息字数上限
+REASON_MERGE_CHARS = 780
 
 
 def _merge_reason(line):
@@ -130,22 +111,16 @@ def _on_chatroom_poke(msg):
     被@的处理函数
     """
     who = msg.get("sender", "?")
-    room = msg.get("room", "?")
     body = (msg.get("body") or "").replace("\r", " ").replace("\n", " ")
     if len(body) > REASON_BODY_MAX:
         body = body[:REASON_BODY_MAX] + " …（已截断，全文用 chat_history 取）"
-        #标记来源
-    line = ("[聊天室 {}] {} 说: {}  -- 要回应请调 chat_send(room=\"{}\"), 不要直接把回复打在终端"
-            .format(room, who, body, room))
+    line = ("[FeatherChat] {} 说: {}  -- 要回应请调 chat_send(), 不要直接把回复打在终端".format(who, body))
     _merge_reason(line)
     utils.active_send.set()
 
 
 def _on_chatroom_control(msg):
-    """
-    处理TUI来的控制命令
-    """
-    if utils.backend_ready.is_set():
+    if not utils.in_chat_mode.is_set():
         return
     try:
         age = time.time() - float(msg.get("ts") or 0)
@@ -156,41 +131,37 @@ def _on_chatroom_control(msg):
     utils.pause.set()
 
 
-def configure(pid=None, base=None):
-    global CHATROOM_ID, CHATROOM_BASE
+CHATROOM_ID = ""
+CHATROOM_NAME = ""
+
+def configure(pid="",name=""):
+    global CHATROOM_ID, CHATROOM_NAME
     if pid:
         CHATROOM_ID = pid.strip()
-    if base:
-        CHATROOM_BASE = base.strip().rstrip("/")
+    if name:
+        CHATROOM_NAME = name.strip()
 
-
-def start_chatroom_watcher(pid=None):
-    """
-    启动websocket接口
-    """
+def start_chatroom_watcher():
     global _chatroom_adapter
     if _chatroom_adapter is not None:
         return _chatroom_adapter
     with _chatroom_lock:
         if _chatroom_adapter is not None:
             return _chatroom_adapter
-        pid = pid or CHATROOM_ID
-        if not pid:
+        if not CHATROOM_ID:
             return None
-        d = _chatroom_dir()
-        if d is None:
-            return None
-        if d not in sys.path:
-            sys.path.insert(0, d)
         try:
-            from chatroom_client import FsAdapter
-            _chatroom_adapter = FsAdapter(pid, base=CHATROOM_BASE,
-                                          on_poke=_on_chatroom_poke,
-                                          on_control=_on_chatroom_control).start()
+            from FeatherChat.fs_client import FsAdapter
+            from FeatherChat import fs_client
+            adapter = FsAdapter(CHATROOM_ID, base=fs_client.DEFAULT_BASE,
+                                visible_name=CHATROOM_NAME or CHATROOM_ID,
+                                on_poke=_on_chatroom_poke, on_control=_on_chatroom_control)
+            if not adapter.register():
+                return None
+            _chatroom_adapter = adapter.start()
         except Exception:
             _chatroom_adapter = None
         return _chatroom_adapter
-
 
 def main():
     start_chatroom_watcher()

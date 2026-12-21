@@ -6,7 +6,9 @@ import asyncio
 import threading
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from pydantic import BaseModel, Field
+import logging
 
+log = logging.getLogger("FeatherChat Server")
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(HERE, "logs")
 PART = {}                 # id -> {display_name}
@@ -216,10 +218,13 @@ async def ws_endpoint(ws: WebSocket):
     finally:
         ONLINE.get(pid, set()).discard(ws)
 
-_load_all()
-
-if __name__ == "__main__":
+def server_upline():
+    _load_all()
     import uvicorn
-    print("[FeatherChat] %d 参与者 %s" % (len(PART), list(PART)))
+    log.info("[FeatherChat] 服务器启动")
     _SERVER = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=8000,log_level="warning", timeout_graceful_shutdown=3))
-    _SERVER.run()
+    threading.Thread(target=_SERVER.run,daemon=True).start()
+    log.info("[FeatherChat] 服务器已上线")
+    return _SERVER
+    
+    

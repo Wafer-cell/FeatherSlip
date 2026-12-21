@@ -4,18 +4,22 @@ import sys
 import json
 import time
 import uuid
-import argparse
 import threading
 import requests
 import websocket
+import pathlib
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
 import utils 
+import console
 
 DEFAULT_BASE = "http://127.0.0.1:8000"
 
 COLORMAP = {}
 C_RESET = "\033[0m"
 C_DIM = "\033[2m"
-C_RED = "\033[38;2;0;192;0m"
+C_RED = "\033[38;2;192;0;0m"
 
 def _虽然我知道不推荐用中文写函数名的但是我想玩抽象总之这是色彩图加载函数():
     global COLORMAP
@@ -150,7 +154,7 @@ class Chat:
 
     def run(self):
         threading.Thread(target=self.ws_loop, daemon=True).start()
-        self.say("%s[FeatherChat] %s @ %s   (/hist 20 | /pause | /status | /quit)%s"
+        self.say("%s[FeatherChat] %s  (/hist 20 | /pause | /status | /quit)%s"
                  % (C_DIM, self.pid, C_RESET))
         while True:
             try:
@@ -210,15 +214,24 @@ class Chat:
         print("%s[bye]%s" % (C_DIM, C_RESET))
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default=DEFAULT_BASE)
-    a = ap.parse_args()
-
+def main(base:str = DEFAULT_BASE):
+    os.system("cls")
     if os.name == "nt":
-        os.system("")                      # 打开 Windows 终端的 ANSI 支持
-
-    Chat(a.base, a.pid).run()
+        os.system("")
+    t = console.simple_typer
+    t("FeatherChat - Integrated\n\n\n")
+    t("请注册or登录\n\n")
+    uid = input("用户名(自定义ID): ")
+    username = input("\n昵称(会显示出来的名字): ")
+    try:
+        res = requests.post(base + "/register" ,json={"identity":uid,"visible_name":username})
+        res.raise_for_status()
+    except Exception as e:
+        t(f"注册错误: {e}\n")
+        raise InterruptedError("FeatherChat发生错误")
+    os.system("cls")
+    Chat(base, uid).run()
+    os.system("cls")
 
 
 if __name__ == "__main__":

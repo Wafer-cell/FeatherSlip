@@ -57,6 +57,7 @@ high_command_out_pipe = queue.Queue()
 pause = threading.Event()
 active_send = threading.Event()
 active_send_reason = queue.Queue()
+in_chat_mode = threading.Event()
 input_source = "user"
 
 def get_foreground_window_info():

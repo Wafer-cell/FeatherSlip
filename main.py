@@ -37,6 +37,7 @@ import plugin
 import notebook
 import mem_camera
 import switcher
+from FeatherChat import client,fs_client,server
 
 LOG_DIR = utils.rel2abs_convertor("./logs")
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -85,13 +86,13 @@ if not os.path.exists(utils.rel2abs_convertor("LICENSE")):
     with open(utils.rel2abs_convertor("LICENSE"),"w",encoding="utf-8") as f:
         f.write(data)
 
-client = openai.OpenAI(
+c = openai.OpenAI(
     api_key=con_core["key"],
     base_url=con_core["url"],
     timeout=openai.Timeout(connect=10.0, read=90.0, write=30.0, pool=10.0),
 )
 
-memorizer = memory.MemoryManager(client,con_core,0) 
+memorizer = memory.MemoryManager(c,con_core,0) 
 
 system_prompt = "RP提示词(如空则请忽略):" + alt_switch.load(memorizer.metadata["default"] if "default" in memorizer.metadata and memorizer.metadata.get("default") != "" else "") + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | 能不用emoji尽量别用, 可能会导致Terminal渲染错误 {memorizer.system_prompt_hook()} | 笔记本已在 notebook/ 启用(notebook_index / notebook_read / notebook_write): 写新笔记前先 notebook_index 看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答, 别凭印象。单条上限 16KB。文档库在 notebook/library/(library_list 查有哪些文档, library_fetch 抓网页存进去), 与主索引分开, 查某个库或框架的 API 用法时先看这里再联网 | " 
 
@@ -1128,7 +1129,7 @@ def context_manage(messages:list, expire_rounds:int = 8):
 
 
 def send():
-    res = client.chat.completions.create(
+    res = c.chat.completions.create(
         messages=messages,# type: ignore
         model=con_core["model"],
         stream=True,
@@ -1284,7 +1285,6 @@ def chat_send_process(collect, messages:list):
         body = (params.get("body") or "").strip()
         if not body:
             raise ValueError("body 不能为空")
-        room = (params.get("room") or "lobby").strip()
         to = params.get("to") or "*"
         if isinstance(to, str):
             to = [x.strip() for x in to.split(",") if x.strip()] or "*"
@@ -1292,9 +1292,9 @@ def chat_send_process(collect, messages:list):
         if adapter is None:
             content = "聊天室未启用: 启动时没传 --chatroom, 或者 chatroom server 连不上"
         else:
-            seq = adapter.send(room, body, to=to)
+            seq = adapter.send(body, to=to)
             if seq:
-                content = "已发送到 {} (seq={})".format(room, seq)
+                content = "已发送 (seq={})".format(seq)
             else:
                 st = adapter.status()
                 if st:
@@ -1326,11 +1326,11 @@ def chat_history_process(collect, messages:list):
         limit = max(1, min(int(params.get("limit") or 20), 100))
         adapter = active_send.start_chatroom_watcher()
         if adapter is None:
-            content = "聊天室未启用: 启动时没传 --chatroom, 或者 chatroom server 连不上"
+            content = "chatroom server 连不上"
         elif not adapter.connected.is_set():
             content = "聊天室连不上: server 没起?"
         else:
-            msgs = adapter.history(room=room, after=after, limit=limit)
+            msgs = adapter.history(after=after, limit=limit)
             if not msgs:
                 content = "没有消息(room={}, after={})".format(room or "*", after)
             else:
@@ -1445,7 +1445,6 @@ def command_dispatcher(command:str) -> str:
     parts = body.split(maxsplit=1)
     com = parts[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
-
     renderer.seal_if_open()
 
     def say(text:str):
@@ -1525,6 +1524,14 @@ def command_dispatcher(command:str) -> str:
         was = utils.pause.is_set()
         utils.pause.clear()
         say("打断标志已清除" if was else "当前没有打断标志")
+        return "consumed"
+
+    if com == "chat":
+        utils.in_chat_mode.set()
+        say("将进入FeatherChat, 当前屏幕会被清空(聊天记录继承)")
+        time.sleep(2)
+        client.main()
+        utils.in_chat_mode.clear()
         return "consumed"
 
     say(f"未知命令: /{com} , 试试 /help")
@@ -1658,8 +1665,6 @@ def main():
     praser.add_argument("--Naloxone_legency",action="store",help="旧版本纳洛酮解析器, 适用于解析失败时使用")
     praser.add_argument("--session",type=int,default=None,help="指定本次会话编号(默认新开一轮时当日自增, 纳洛酮恢复时沿用上一轮)")
     praser.add_argument("--debug",action="store_true",help="启用调试模式")
-    praser.add_argument("--chatroom",action="store",default=None,help="启用聊天室, 值为本实例在 chatroom.yaml 里的 id; 不传则不启用")
-    praser.add_argument("--chatroom_base",action="store",default=None,help="聊天室服务端地址, 默认 http://127.0.0.1:8000")
     praser.add_argument("--alter_clean",action="store_true",default=None,help="传入后重置默认人格(需重新选择)")
     args = praser.parse_args()
     if args.alter_clean:
@@ -1680,7 +1685,6 @@ def main():
         root.setLevel(logging.DEBUG)
     else:
         root.setLevel(logging.INFO)
-    active_send.configure(args.chatroom, args.chatroom_base)
     if args.Naloxone:
         messages = []
         if os.path.exists(args.Naloxone):
@@ -1702,9 +1706,19 @@ def main():
     os.system("cls")
     print(_useless_but_nice_splash())
     print(f"FeatherSlip CLI \n\nExperimental Harness \n\n{"═" * renderer.CON_LINE_LEN}\n")
-    if not memorizer.metadata.get("default"):
+    default = memorizer.metadata.get("default")
+    if not default:
         alter_switch()
         return
+    active_send.configure(default)
+    server_instance = server.server_upline()
+    _t1 = datetime.datetime.now().second
+    while not server_instance.started or _t1 + 5 < datetime.datetime.now().second:
+        time.sleep(0.1)
+    if server_instance.started:
+        root.info("FeatherChat服务器已确认上线") 
+    else:
+        root.error("FeatherChat服务器未上线, Chat模式将不可用")
     shell_worker_handler()
     proc_thread = threading.Thread(target=process,daemon=True)
     proc_thread.start()

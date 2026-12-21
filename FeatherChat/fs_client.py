@@ -13,9 +13,11 @@ BACKOFF_MIN = 1.0
 BACKOFF_MAX = 30.0
 
 
+
 class FsAdapter:
-    def __init__(self, FC_ID:str, base=DEFAULT_BASE, on_poke=None, on_log=None,on_control=None):
+    def __init__(self, FC_ID:str, base=DEFAULT_BASE, visible_name=None, on_poke=None, on_log=None,on_control=None):
         self.ID = FC_ID
+        self.name = visible_name or FC_ID
         self.base = base.rstrip("/")
         self.ws_url = (self.base.replace("http://", "ws://").replace("https://", "wss://")) + "/ws"
         self.on_poke = on_poke or (lambda m: None)
@@ -37,6 +39,7 @@ class FsAdapter:
         backoff = BACKOFF_MIN
         while not self.stop.is_set():
             url = f"{self.ws_url}?as={self.ID}"
+            self.register()
             try:
                 ws = websocket.create_connection(url, timeout=60)
             except Exception as e:
@@ -101,9 +104,8 @@ class FsAdapter:
                 break
         return out
 
-    def send(self, room, body, to="*", meta=None, timeout=5):
+    def send(self, body, to:list|str="*", meta=None, timeout=5):
         payload = {
-            "room": room,
             "sender": self.ID,
             "body": body,
             "to": to,
@@ -120,6 +122,15 @@ class FsAdapter:
             self.on_log(f"发送异常: {e}")
             return None
 
+    def register(self, timeout=5):
+        try:
+            r = requests.post(self.base + "/register",
+                              json={"identity": self.ID, "visible_name": self.name},
+                              timeout=timeout)
+            return r.ok
+        except Exception:
+            return False
+
     def status(self, timeout=3):
         try:
             r = requests.get(self.base + "/status", timeout=timeout)
@@ -127,10 +138,8 @@ class FsAdapter:
         except Exception:
             return None
 
-    def history(self, room=None, after=0, limit=200, timeout=5):
+    def history(self, after=0, limit=200, timeout=5):
         params = {"after": after, "limit": limit}
-        if room:
-            params["room"] = room
         try:
             r = requests.get(self.base + "/history", params=params, timeout=timeout)
             return r.json().get("messages", []) if r.ok else []

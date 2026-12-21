@@ -56,7 +56,13 @@ def simple_renderer(string:str):
     tail = f"╚{"═"*available}╝\n"
     result = head + body + tail
     print(result)
-    
+
+def simple_typer(text:str,delay:float = 0.02):
+    for char in text:
+        sys.stdout.write(char)
+        time.sleep(delay)
+        sys.stdout.flush()
+
 class Renderer:
     THINKING = "thinking"
     CONTENT = "content"
@@ -281,3 +287,5 @@ class Renderer:
         """只收尾已经开过的框; 完全没输出过就什么都不做"""
         if self._state in (self.THINKING, self.CONTENT):
             self.flush(sealed=True)
+
+
