@@ -4,9 +4,12 @@ import json
 import time
 import uuid
 import queue
+import logging
 import threading
 import requests
 import websocket
+
+log = logging.getLogger("FeatherChat Client")
 
 DEFAULT_BASE = "http://127.0.0.1:8000"
 BACKOFF_MIN = 1.0
@@ -21,7 +24,7 @@ class FsAdapter:
         self.base = base.rstrip("/")
         self.ws_url = (self.base.replace("http://", "ws://").replace("https://", "wss://")) + "/ws"
         self.on_poke = on_poke or (lambda m: None)
-        self.on_log = on_log or (lambda t: None)
+        self.on_log = on_log
         self.on_control = on_control or (lambda m: None)
         self.q = queue.Queue()
         self.stop = threading.Event()
@@ -35,7 +38,23 @@ class FsAdapter:
     def close(self):
         self.stop.set()
 
+    def _emit(self, text):
+        """ws 线程的动静都进日志。之前没人传 on_log, 出了事终端看不到、日志也没有。"""
+        log.info("%s | %s", self.ID, text)
+        if self.on_log is None:
+            return
+        try:
+            self.on_log(text)
+        except Exception:
+            log.exception("%s on_log 回调异常", self.ID)
+
     def _ws_loop(self):
+        try:
+            self._ws_loop_body()
+        except BaseException:
+            log.exception("%s chatroom ws 线程异常退出", self.ID)
+
+    def _ws_loop_body(self):
         backoff = BACKOFF_MIN
         while not self.stop.is_set():
             url = f"{self.ws_url}?as={self.ID}"
@@ -43,13 +62,14 @@ class FsAdapter:
             try:
                 ws = websocket.create_connection(url, timeout=60)
             except Exception as e:
-                self.on_log(f"连接失败 {self.ID}: {type(e).__name__}, {"%.0fs" % (backoff)} 后重试" )
+                self._emit(f"连接失败 {self.ID}: {type(e).__name__}: {e}, {"%.0fs" % (backoff)} 后重试" )
+                log.debug("%s 连接失败详情", self.ID, exc_info=True)
                 self.stop.wait(backoff)
                 backoff = min(backoff * 2, BACKOFF_MAX)
                 continue
             backoff = BACKOFF_MIN
             self.connected.set()
-            self.on_log(f"已连接 {self.ID}")
+            self._emit(f"已连接 {self.ID}")
             try:
                 while not self.stop.is_set():
                     raw = ws.recv()
@@ -68,7 +88,7 @@ class FsAdapter:
                         try:
                             self.on_control(msg)
                         except Exception as e:
-                            self.on_log(f"全局终止触发异常: {e}")
+                            self._emit(f"全局终止触发异常: {e}")
                         continue
                     to = msg.get("to")
                     broadcast = (to == "*" or to == ["*"])
@@ -80,10 +100,11 @@ class FsAdapter:
                     try:
                         self.on_poke(msg)
                     except Exception as e:
-                        self.on_log(f"主动唤醒异常: {e}")
+                        self._emit(f"主动唤醒异常: {e}")
             except Exception as e:
                 if not self.stop.is_set():
-                    self.on_log(f"{self.ID} websocket连接异常: {type(e).__name__}")
+                    self._emit(f"{self.ID} websocket连接异常: {type(e).__name__}: {e}")
+                    log.debug("%s ws 异常详情", self.ID, exc_info=True)
             finally:
                 self.connected.clear()
                 try:
@@ -115,11 +136,11 @@ class FsAdapter:
         try:
             r = requests.post(self.base + "/msg", json=payload, timeout=timeout)
             if not r.ok:
-                self.on_log(f"发送失败 {r.status_code} : {r.text[:160]}")
+                self._emit(f"发送失败 {r.status_code} : {r.text[:160]}")
                 return None
             return r.json().get("seq")
         except Exception as e:
-            self.on_log(f"发送异常: {e}")
+            self._emit(f"发送异常: {e}")
             return None
 
     def register(self, timeout=5):
