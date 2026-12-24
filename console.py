@@ -29,7 +29,28 @@ RUNNING_MARK = "\u25b8"   # ▸
 DONE_MARK = "\u2713"      # ✓
 FAIL_MARK = "\u00d7"      # ×
 
+_MUTED = False
+
+
+def mute():
+    global _MUTED
+    _MUTED = True
+
+
+def unmute():
+    global _MUTED
+    _MUTED = False
+
+
+def muted() -> bool:
+    return _MUTED
+
+
 def simple_renderer(string:str):
+    if _MUTED:
+        sys.stdout.write(" · " + _ANSI_RE.sub("", string) + "\n")
+        sys.stdout.flush()
+        return
     available = _COLS - 2
     head = f"╔{"═"*available}╗\n"
     plain = _ANSI_RE.sub("", string)
@@ -87,6 +108,8 @@ class Renderer:
 
 #一堆原子操作
     def _write(self, text):
+        if _MUTED:
+            return
         with self._lock:
             sys.stdout.write(text)
             sys.stdout.flush()
@@ -172,6 +195,8 @@ class Renderer:
         return self._boxed_colored(self._status_text(), GRAY)
 
     def _redraw_status(self):
+        if _MUTED:
+            return
         with self._lock:
             if not self._tool_running:
                 return
@@ -192,6 +217,11 @@ class Renderer:
 
     def tool_begin(self, name):
         """工具开始执行：借当前一行动态显示，不封底框"""
+        if _MUTED:
+            with self._lock:
+                sys.stdout.write("\r\033[K" + GRAY_DIM + "▸ 执行 " + name + " 工具" + RESET + "\n")
+                sys.stdout.flush()
+            return
         self._stop_ticker()
         with self._lock:
             if self._state == self.CLOSED:
@@ -214,6 +244,8 @@ class Renderer:
 
     def tool_end(self, ok=True):
         """工具执行结束：把状态行改成定格的灰色结果行"""
+        if _MUTED:
+            return
         self._stop_ticker()
         with self._lock:
             if not self._tool_running:
@@ -243,6 +275,12 @@ class Renderer:
             self._state = None
 
     def print(self):
+        if _MUTED:
+            self.thinking_buf.clear()
+            self.content_buf.clear()
+            self._cur = ""
+            self._cur_w = 0
+            return
         if self._state == self.CLOSED:
             if not any(self.thinking_buf) and not any(self.content_buf):
                 return
@@ -274,6 +312,9 @@ class Renderer:
 
     def flush(self, sealed=True):
         """流结束：收尾当前行；sealed=False 时保留底边，等下一轮接着写"""
+        if _MUTED:
+            self.reset()
+            return
         self.print()
         if self._state in (self.THINKING, self.CONTENT):
             if self._cur:

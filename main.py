@@ -1428,7 +1428,7 @@ COMMAND_HELP = (
     ("/dump", "把当前上下文写成 Naloxone 文件"),
     ("/clear", "清空除 system 外的历史, 加 --yes 生效"),
     ("/stop", "清除打断标志"),
-    ("/exit", "退出, 本次不写 dump"),
+    ("/exit", "退出, 本次不写 dump; 聊天模式下只退出聊天模式"),
     ("/restart", "重启FeatherSlip, 会自动恢复上下文"),
 )
 
@@ -1436,6 +1436,19 @@ COMMAND_HELP = (
 _CHAT_STOP = threading.Event()
 _CHAT_PRINT_LOCK = threading.Lock()
 _CHAT_USER_ADAPTER = None          # 聊天模式里"你"用的身份(和 agent 的 rain 分开)
+_CHAT_DISPLAY_THREAD = None
+
+
+def _clear_screen():
+    os.system("cls" if os.name == "nt" else "clear")
+
+
+def _mode_banner(text:str, hint:str = ""):
+    sys.stdout.write("\n  " + text + "\n")
+    if hint:
+        sys.stdout.write("  " + hint + "\n")
+    sys.stdout.write("\n")
+    sys.stdout.flush()
 
 
 def _chat_print_line(m:dict):
@@ -1489,7 +1502,7 @@ def _chat_login(arg:str) -> str:
     ua = fs_client.FsAdapter(uid, base=fs_client.DEFAULT_BASE, visible_name=name)
     if not ua.register():
         return "注册失败: chatroom server 连不上"
-    ua.on_poke = lambda m, a=ua: a.q.put(m)   # 别人 @ 你 也走显示, 不去唤醒模型
+    ua.on_poke = lambda m: None
     ua.start()
     _CHAT_USER_ADAPTER = ua
     return ""
@@ -1502,6 +1515,7 @@ def chat_mode_enter(arg:str = "") -> str:
     标准输入、能收 active_send 的那条线程)整个卡住, @ 了也醒不过来。
     现在主循环自己就是聊天模式的输入行 reader, 这里只起一条显示线程。
     """
+    global _CHAT_DISPLAY_THREAD
     adapter = active_send.start_chatroom_watcher()
     if adapter is None:
         return "聊天室不可用: 没有 chat id, 或者 chatroom server 连不上"
@@ -1513,9 +1527,13 @@ def chat_mode_enter(arg:str = "") -> str:
     ua = _CHAT_USER_ADAPTER
     ua.drain(1000)               # 丢掉进聊天模式之前攒下的旧消息, 免得一进来刷屏
     _CHAT_STOP.clear()
-    threading.Thread(target=_chat_display_loop, args=(ua,), daemon=True,
-                     name="chat-display").start()
     utils.in_chat_mode.set()
+    console.mute()
+    _clear_screen()
+    _mode_banner("FeatherChat 模式 — 直接打字发送, @某人 指定对象, /leave 或 /exit 退出")
+    _CHAT_DISPLAY_THREAD = threading.Thread(target=_chat_display_loop, args=(ua,), daemon=True,
+                                            name="chat-display")
+    _CHAT_DISPLAY_THREAD.start()
     try:
         st = ua.status() or {}
         seq = int(st.get("seq") or 0)
@@ -1523,7 +1541,7 @@ def chat_mode_enter(arg:str = "") -> str:
             _chat_print_line(m)
     except Exception:
         root.exception("聊天模式: 拉历史失败")
-    return "已进入聊天模式(%s): 直接打字发送(@某人 可指定对象), /leave 退出" % ua.ID
+    return ""
 
 
 def chat_mode_exit() -> str:
@@ -1531,7 +1549,15 @@ def chat_mode_exit() -> str:
         return "当前不在聊天模式"
     utils.in_chat_mode.clear()
     _CHAT_STOP.set()
-    return "已退出聊天模式"
+    t = _CHAT_DISPLAY_THREAD
+    if t is not None:
+        t.join(1.0)
+    if _CHAT_USER_ADAPTER is not None:
+        _CHAT_USER_ADAPTER.drain(1000)
+    console.unmute()
+    _clear_screen()
+    _mode_banner("FeatherSlip 模式 — /chat 回到聊天模式")
+    return ""
 
 
 def _chat_send_line(text:str):
@@ -1580,6 +1606,11 @@ def command_dispatcher(command:str) -> str:
         return "consumed"
 
     if com in ("exit", "quit"):
+        if utils.in_chat_mode.is_set():
+            msg = chat_mode_exit()
+            if msg:
+                say(msg)
+            return "consumed"
         say("/exit 已执行, 本次不写 dump")
         return "exit"
 
@@ -1651,11 +1682,15 @@ def command_dispatcher(command:str) -> str:
         return "consumed"
 
     if com == "chat":
-        say(chat_mode_enter(arg))
+        msg = chat_mode_enter(arg)
+        if msg:
+            say(msg)
         return "consumed"
 
     if com == "leave":
-        say(chat_mode_exit())
+        msg = chat_mode_exit()
+        if msg:
+            say(msg)
         return "consumed"
 
     say(f"未知命令: /{com} , 试试 /help")
