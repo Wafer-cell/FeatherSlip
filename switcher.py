@@ -7,6 +7,13 @@ STORAGE = "alter_storage"
 def get_storage() -> pathlib.Path:
     p = utils.global_path_root() / STORAGE
     p.mkdir(parents=True, exist_ok=True)
+    if pathlib.Path(utils.rel2abs_convertor("alter_storage/preload.md")).exists():
+        pass
+    else:
+        with open(utils.internal_file_pointer("preload.md")[1], "r", encoding="utf-8") as f:
+            data = f.read()
+        with open(utils.rel2abs_convertor("alter_storage/preload.md"),"w",encoding="utf-8") as f:
+            f.write(data)
     return p
 
 class POTRouter:
