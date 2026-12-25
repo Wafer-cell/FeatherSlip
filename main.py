@@ -144,7 +144,7 @@ class Toaster:
             root.warning(" config.yaml/optional/notification_level 为无效参数, 将以essential等级运行")
 
     def template(self,template_id:typing.Literal["finish","startup","tool_call","tool_call_finish"],tool_name:str = ""):
-        ESSENTIAL = ["startup", "finish"] 
+        ESSENTIAL = ["startup", "finish", "graph_incomplete"]
         toast = winotify.Notification("FeatherSlip","(＃°Д°)","这行字“理论上”不应该出现...对吧...?")
         if not self.enabled:
             return
@@ -157,6 +157,11 @@ class Toaster:
         elif template_id == "tool_call":
             toast = winotify.Notification("FeatherSlip","正在执行工具",f"{tool_name} 正在运行")
             toast.set_audio(winotify.audio.LoopingAlarm9,False)
+        elif template_id == "graph_incomplete":
+            toast = winotify.Notification(
+                "FeatherSlip", "图数据库存在不完整节点",
+                "请使用 /refill 命令进行修补")
+            toast.set_audio(winotify.audio.LoopingAlarm9, False)
         elif template_id == "tool_call_finish":
             toast = winotify.Notification("FeatherSlip","工具",f"{tool_name} 执行完成")
             toast.set_audio(winotify.audio.LoopingAlarm4,False)
@@ -583,6 +588,53 @@ def recall_process(collect,messages:list):
         hint = f"该日已有会话编号: {days}" if days else f"该日没有任何归档"
         content = (f"未查找到 {date} 会话 {session} 的已归档记忆, {hint}。"
                    f"以下是归档目录, 可从中挑别的日期再查:\n{memorizer.export_index()}")
+    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
+    return messages
+
+class _EmptyGraph(Exception):
+    pass
+
+
+def recall_graph_process(collect,messages:list):
+    params = json.loads(collect["params"])
+    query = (params.get("query") or "").strip()
+    try:
+        d = float(params.get("d", 0.3) or 0.3)
+    except (TypeError, ValueError):
+        d = 0.3
+    try:
+        k = int(params.get("k", 8) or 8)
+    except (TypeError, ValueError):
+        k = 8
+    commit = os.environ.get("FS_V2_COMMIT", "1") not in ("0", "false", "False")
+    if not query:
+        content = "recall_graph: query 为空，没有查询内容"
+    else:
+        try:
+            import v2recall
+            res = v2recall.recall(query, d=d, k=k, commit=commit, out=_graph_dir())
+            if res.get("empty"):
+                raise _EmptyGraph()
+            lines = ["图式回忆: 「%s」 路径 %d 节点, 返回 %d 条, 平均相关度 %.2f"
+                     % (query, res["path_len"], len(res["items"]), res["mean_sem"])]
+            if res.get("kw"):
+                lines.append("关键词: " + " ".join(res["kw"]))
+            else:
+                lines.append("关键词: (空, 只走了语义通道)")
+            if res.get("s4") == "silent":
+                lines.append("(这次有个冷节点被勾了出来)")
+            c = res.get("commit")
+            if c:
+                lines.append("(已写回: counter+1 的边 %d 条, clock %d -> %d)"
+                             % (c["edges"], c["clock_before"], c["clock_after"]))
+            for n, it in enumerate(res["items"], 1):
+                lines.append("[%d] %s | %s | %s" % (n, it["date"], it["title"], it["summary"]))
+            content = "\n".join(lines)
+        except _EmptyGraph:
+            content = ("图式回忆: 这张图还是空的(还没有任何事件被吸进去), 这次没有可回忆的东西。"
+                       "正常对话就好, 归档之后事件才会进入这张图。")
+        except Exception as e:
+            content = "图式回忆失败: %s: %s" % (type(e).__name__, e)
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
     return messages
 
@@ -1381,6 +1433,8 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
         messages = memory_handler(collect,messages)
     elif collect["name"] == "recall_memories":
         messages = recall_process(collect,messages)
+    elif collect["name"] == "recall_graph":
+        messages = recall_graph_process(collect,messages)
     elif collect["name"] == "get_context_cost":
         messages = token_count_process(collect,messages)
     elif collect["name"] == "recognize":
@@ -1430,6 +1484,7 @@ COMMAND_HELP = (
     ("/stop", "清除打断标志"),
     ("/exit", "退出, 本次不写 dump; 聊天模式下只退出聊天模式"),
     ("/restart", "重启FeatherSlip, 会自动恢复上下文"),
+    ("/refill", "给记忆图补打情绪分并重建边"),
 )
 
 
@@ -1581,6 +1636,33 @@ def _chat_send_line(text:str):
         print("[chat] 发送失败", flush=True)
 
 
+def _graph_dir() -> str:
+    d = os.environ.get("FS_V2_GRAPH_DIR", "./memgraph/main")
+    return d if os.path.isabs(d) else os.path.normpath(os.path.join(BASE_DIR, d))
+
+
+def _refill_worker():
+    out = _graph_dir()
+    try:
+        import emotion, memgraph
+        if not os.path.exists(os.path.join(out, "graph.json")):
+            toaster.toast("这张图还不存在, 先聊几句让它归档一次", "修补跳过")
+            return
+        done, failed = emotion.fill_store(out, log=lambda m: root.info("[refill] " + str(m)))
+        ns = argparse.Namespace(corpus=os.environ.get("FS_V2_CORPUS", memory.MEMORY_PATH),
+                                out=out, threads=4, steps_per_day=48)
+        res = memgraph.cmd_append(ns)
+        root.info(f"[refill] 补分 {done} 失败 {failed}  重建 {res}")
+        if isinstance(res, dict) and res.get("incomplete"):
+            toaster.toast(f"仍有 {res.get('emo_missing', '?')} 个节点没分, 可以再 /refill 一次",
+                          "图数据库仍不完整")
+        else:
+            toaster.toast(f"补分 {done} 条, 图已重建", "图数据库修补完成")
+    except Exception as e:
+        root.exception(f"[refill] 失败: {e}")
+        toaster.toast(f"{type(e).__name__}: {e}", "修补失败")
+
+
 def command_dispatcher(command:str) -> str:
     """处理以 / 开头的行内命令, 不进 messages。
 
@@ -1674,6 +1756,12 @@ def command_dispatcher(command:str) -> str:
         _RESTARTING = True
         say("备份已生成, FeatherSlip 即将重启")
         return "restart"
+
+    if com == "refill":
+        threading.Thread(target=_refill_worker, daemon=True,
+                         name="memgraph-refill").start()
+        say("开始补打分并重建边, 完成会弹通知(不影响你继续输入)")
+        return "consumed"
 
     if com == "stop":
         was = utils.pause.is_set()
@@ -1860,6 +1948,7 @@ def main():
             for line in ast.literal_eval(base64.b64decode(data).decode("utf-8")):
                 messages.append(line)
         messages.append({"role":"user","content":"[Content Restore]*上下文已从dump文件恢复*"})
+    memory.set_graph_notifier(lambda: toaster.template("graph_incomplete"))
     plugin.load_all(notify=toaster.toast)
     root.debug(f"当前总tool数: {len(tool_defs.TOOLS) + len(plugin.registry.schemas)}")
     os.system("cls")

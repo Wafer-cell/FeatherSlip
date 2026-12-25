@@ -1,6 +1,8 @@
 import json
 import os
 import time
+import threading
+import argparse
 import copy
 import re
 import hashlib
@@ -462,6 +464,7 @@ class MemoryManager:
         self._commit(disk, date, events)
         self._save_cursor(flat_full)
         log.info(f"归档完成: {date} {len(events)} 条事件, 耗时 {time.perf_counter() - t_gen:.1f}s")
+        _graph_append_async()
         return json.dumps({"date": date, "events": events}, ensure_ascii=False)
 
     def recall(self, date: str, session: int = 0):
@@ -649,3 +652,59 @@ class MemoryManager:
         text = "\n".join(head) if head else "记忆库为空"
         log.debug(f"索引生成: {len(text)} 字符, 展开 {len(head) - len(fold)} 天, 折叠 {len(fold)} 天")
         return text
+
+
+
+_GRAPH_LOCK = threading.Lock()
+_GRAPH_BUSY = [False]
+_GRAPH_NOTIFY = [None]
+
+
+def set_graph_notifier(fn):
+    _GRAPH_NOTIFY[0] = fn
+
+
+def _graph_append_async():
+    if os.environ.get("FS_V2_AUTOGRAPH", "1") in ("0", "false", "False"):
+        return
+    t = threading.Thread(target=_graph_append_worker, daemon=True, name="memgraph-append")
+    t.start()
+
+
+def _graph_append_worker():
+    if not _GRAPH_LOCK.acquire(blocking=False):
+        log.info("记忆图 append 跳过: 上一次还在跑")
+        return
+    try:
+        import memgraph as _mg
+        _mg.set_sink(lambda s: log.info("[memgraph] " + s))
+        out = os.environ.get("FS_V2_GRAPH_DIR", "./memgraph/main")
+        if not os.path.isabs(out):
+            out = str(utils.rel2abs_convertor(out))
+        corpus = os.environ.get("FS_V2_CORPUS", MEMORY_PATH)
+        t0 = time.perf_counter()
+        ns = argparse.Namespace(corpus=corpus, out=out, threads=4, steps_per_day=48)
+        res = None
+        if os.path.exists(os.path.join(out, "graph.json")) or \
+                os.path.exists(os.path.join(out, "nodes.json")):
+            res = _mg.cmd_append(ns)
+        else:
+            _mg.cmd_init(ns)
+        log.info(f"记忆图 append 完成, 耗时 {time.perf_counter() - t0:.1f}s  {res}")
+        if isinstance(res, dict) and res.get("incomplete"):
+            fn = _GRAPH_NOTIFY[0]
+            if fn:
+                try:
+                    fn()
+                except Exception as e:
+                    log.warning(f"记忆图不完整通知失败: {e}")
+    except Exception as e:
+        log.warning(f"记忆图 append 失败(不影响归档): {type(e).__name__}: {e}")
+    finally:
+        try:
+            import memgraph as _mg
+            _mg.set_sink(None)
+        except Exception:
+            pass
+        _GRAPH_LOCK.release()
+

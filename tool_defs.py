@@ -339,6 +339,31 @@ TOOLS = [
     {
         "type":"function",
         "function":{
+            "name":"recall_graph",
+            "description":"图式回忆: 给一句自然语言描述, 在记忆图里游走出一条路径, 返回相关的若干条历史事件(日期+标题+摘要)。不需要知道具体日期, 适合「上次那个 XX 的相关的事」「和 XX 有关的讨论」这类模糊回忆。比 recall_memories 宽松。每次回忆会在这张图上留下痕迹(更新边的活跃度), 所以你反复想同一件事, 那条路会越来越顺。",
+            "parameters":{
+                "type":"object",
+                "properties":{
+                    "query":{
+                        "type":"string",
+                        "description":"要回忆的内容, 一句话, 越具体越好。别只给一个词——单字或短语抽不出关键词, 只能靠语义猜"
+                    },
+                    "d":{
+                        "type":"number",
+                        "description":"发散度 0~1。0 只走最相关的边, 1 绕远路连带走不相关的。默认 0.3。想找「有点关系但一时想不起」的东西就调高"
+                    },
+                    "k":{
+                        "type":"number",
+                        "description":"最多返回几条, 默认 8, 一般不超过 15"
+                    }
+                },
+                "required":["query"]
+            }
+        }
+    },
+    {
+        "type":"function",
+        "function":{
             "name":"get_context_cost",
             "description":"获取当前上下文窗口总token计数与当前模型上下文窗口占用百分比",
             "parameters":{
