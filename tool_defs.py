@@ -526,17 +526,13 @@ TOOLS = [
         "type":"function",
         "function":{
             "name":"chat_send",
-            "description":"往聊天室发一句话。参与者与房间都在 cargo/chatroom/config/chatroom.yaml 里定义; 传错 id 时会返回可选值。被点名后要回应时用它, 不要直接把回复打在终端",
+            "description":"往聊天室发一句话。参与者是已经注册过的 id(见 /status 的 participants); 传错 id 会返回 400。被点名后要回应时用它, 不要直接把回复打在终端",
             "parameters":{
                 "type":"object",
                 "properties":{
                     "body":{
                         "type":"string",
                         "description":"要说的内容"
-                    },
-                    "room":{
-                        "type":"string",
-                        "description":"房间 id, 默认 lobby。可用房间见 chatroom.yaml, 传错会返回列表"
                     },
                     "to":{
                         "type":"string",
@@ -551,14 +547,10 @@ TOOLS = [
         "type":"function",
         "function":{
             "name":"chat_history",
-            "description":"取聊天室消息的完整正文。唤醒提示里的正文有长度上限(260 字), 被截断时会明确标出来, 这时用这条取全文; 也可以用来翻看某个房间最近的对话。",
+            "description":"取聊天室消息的完整正文。唤醒提示里的正文有长度上限(260 字), 被截断时会明确标出来, 这时用这条取全文; 也可以用来翻看最近的对话。",
             "parameters":{
                 "type":"object",
                 "properties":{
-                    "room":{
-                        "type":"string",
-                        "description":"房间 id, 留空=所有房间"
-                    },
                     "after":{
                         "type":"integer",
                         "description":"只看 seq 大于这个数的消息, 默认 0=从头。要取某一条就填它的 seq-1"
