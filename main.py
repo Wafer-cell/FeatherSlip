@@ -2015,6 +2015,15 @@ def main():
                     if verdict == "consumed":
                         utils.backend_ready.set()
                         continue
+                _bmsgs = active_send.take_chatroom_broadcasts()
+                if _bmsgs:
+                    _blines = []
+                    for _bm in _bmsgs:
+                        _bbody = (_bm.get("body") or "").replace("\r", " ").replace("\n", " ")
+                        if len(_bbody) > 260:
+                            _bbody = _bbody[:260] + " …（已截断，全文用 chat_history 取）"
+                        _blines.append("[FeatherChat 群发] {}: {}".format(_bm.get("sender", "?"), _bbody))
+                    messages.append({"role": "user", "content": "\n".join(_blines)})
                 messages.append(user_decorator({"role": "user", "content": dat}))
                 if utils.input_source == "active_send":
                     root.info(f"主动唤醒输入 {len(dat)} 字符, 上下文 {len(messages)} 条")

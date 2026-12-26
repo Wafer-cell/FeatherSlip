@@ -163,6 +163,22 @@ def start_chatroom_watcher():
             _chatroom_adapter = None
         return _chatroom_adapter
 
+def take_chatroom_broadcasts(limit=20):
+    adapter = _chatroom_adapter
+    if adapter is None:
+        return []
+    out = []
+    while len(out) < limit:
+        try:
+            msg = adapter.q.get_nowait()
+        except queue.Empty:
+            break
+        to = msg.get("to")
+        if to == "*" or to == ["*"]:
+            out.append(msg)
+    return out
+
+
 def main():
     start_chatroom_watcher()
     while True:

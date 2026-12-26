@@ -110,8 +110,8 @@ def _log_msg(msg):
     body = (msg["body"] or "").replace("\r", " ").replace("\n", " ")
     if len(body) > 60:
         body = body[:60] + "…"
-    print("[FeatherChat] %d %s -> %s: %s"
-          % (msg["seq"], msg["sender"], who, body), flush=True)
+    log.info("[FeatherChat] %d %s -> %s: %s"
+          % (msg["seq"], msg["sender"], who, body))
 
 # ---------------------------------------------------------------- 应用
 
