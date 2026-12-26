@@ -70,6 +70,8 @@ if os.path.exists(utils.rel2abs_convertor("./config.yaml")):
         con_core = con[0]["core"]
         con_optional = con[1]["optional"]
         utils.data_manager.set_idle_timeout(con_optional.get("idle_timeout", 0))
+        if str(con_optional.get("interface", "cli")).strip().lower() in ("head", "maui"):
+            utils.head_mode.set()
         global_header = {'Accept': 'application/json','Authorization': f'Bearer {con_core["key"]}'}
         json_header = dict(global_header)
         json_header['Content-Type'] = 'application/json'
@@ -94,7 +96,7 @@ c = openai.OpenAI(
 
 memorizer = memory.MemoryManager(c,con_core,0) 
 
-system_prompt = "RP提示词(如空则请忽略):" + alt_switch.load(memorizer.metadata["default"] if "default" in memorizer.metadata and memorizer.metadata.get("default") != "" else "") + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | 以及请暂时一次只使用一个function calling,否则会crash | 切记, 当前版本程序跑在一个Windows Terminal里, 如果有一个终端挡住了你的视野, 最小化即可. 若关闭将直接退出程序 | 能不用emoji尽量别用, 可能会导致Terminal渲染错误 {memorizer.system_prompt_hook()} | 笔记本已在 notebook/ 启用(notebook_index / notebook_read / notebook_write): 写新笔记前先 notebook_index 看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答, 别凭印象。单条上限 16KB。文档库在 notebook/library/(library_list 查有哪些文档, library_fetch 抓网页存进去), 与主索引分开, 查某个库或框架的 API 用法时先看这里再联网 | " 
+system_prompt = "RP提示词(如空则请忽略):" + alt_switch.load(memorizer.metadata["default"] if "default" in memorizer.metadata and memorizer.metadata.get("default") != "" else "") + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | Function Calling目前仅支持串行执行(若并行则只会执行第一个tool) | FS本身是一个终端程序, 如果有一个终端挡住了你的视野, 最小化即可. 若直接关闭将导致意外退出 | 图记忆(recall_graph)可在不明确具体事件日期时靠这个来回忆(建议优先使用这个, recall_memories建议在需要硬性事实时使用) {memorizer.system_prompt_hook()} | 笔记本已在 notebook/ 启用(notebook_index / notebook_read / notebook_write): 写新笔记前先 notebook_index 看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答, 别凭印象。单条上限 16KB。文档库在 notebook/library/(library_list 查有哪些文档, library_fetch 抓网页存进去), 与主索引分开, 查某个库或框架的 API 用法时先看这里再联网 | " 
 
 if os.path.exists(utils.rel2abs_convertor("./engram.json")):
     with open(utils.rel2abs_convertor("./engram.json"),"r",encoding="utf-8") as f:
@@ -1967,6 +1969,9 @@ def main():
         root.info("FeatherChat服务器已确认上线") 
     else:
         root.error("FeatherChat服务器未上线, Chat模式将不可用")
+    if utils.head_mode.is_set():
+        if active_send.start_chatroom_watcher() is None:
+            root.error("head模式: FeatherChat watcher 未启动, 本次不会有任何输入")
     shell_worker_handler()
     proc_thread = threading.Thread(target=process,daemon=True)
     proc_thread.start()
@@ -1983,7 +1988,10 @@ def main():
     try:
         while True:
             if utils.backend_ready.is_set():
-                dat = utils.customized_input("[chat]> " if utils.in_chat_mode.is_set() else ">")
+                if utils.head_mode.is_set():
+                    dat = utils.headless_input()
+                else:
+                    dat = utils.customized_input("[chat]> " if utils.in_chat_mode.is_set() else ">")
                 utils.backend_ready.clear()
                 if dat == "":
                     root.debug(f"full messages: {str(messages)}")

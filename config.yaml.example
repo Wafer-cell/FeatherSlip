@@ -12,3 +12,5 @@ core:
 optional:
   notification_level: "essential"
   idle_timeout: 0 
+  # 可选。启动界面: cli 走终端直接交互; head 不读 stdin, 输入只从 FeatherChat 来(MAUI 等外部前端)
+  interface: "cli"

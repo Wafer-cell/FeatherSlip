@@ -59,6 +59,7 @@ active_send = threading.Event()
 active_send_reason = queue.Queue()
 in_chat_mode = threading.Event()
 input_source = "user"
+head_mode = threading.Event()
 
 def get_foreground_window_info():
     hwnd = win32gui.GetForegroundWindow()
@@ -93,6 +94,15 @@ def customized_input(prompt:str = ""):
                 return active_send_reason.get()
             else:
                 pass
+
+def headless_input(prompt:str = ""):
+    global input_source
+    while True:
+        if active_send.wait(0.1):
+            active_send.clear()
+            reason = active_send_reason.get()
+            input_source = "user" if reason.startswith("[FeatherChat]") else "active_send"
+            return reason
 
 def global_path_root() -> pathlib.Path:
     if getattr(sys, "frozen", False):
