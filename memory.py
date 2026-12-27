@@ -685,11 +685,10 @@ def _graph_append_worker():
         t0 = time.perf_counter()
         ns = argparse.Namespace(corpus=corpus, out=out, threads=4, steps_per_day=48)
         res = None
-        if os.path.exists(os.path.join(out, "graph.json")) or \
-                os.path.exists(os.path.join(out, "nodes.json")):
+        if os.path.exists(os.path.join(out, "graph.json")):
             res = _mg.cmd_append(ns)
         else:
-            _mg.cmd_init(ns)
+            res = _mg.cmd_init(ns)
         log.info(f"记忆图 append 完成, 耗时 {time.perf_counter() - t0:.1f}s  {res}")
         if isinstance(res, dict) and res.get("incomplete"):
             fn = _GRAPH_NOTIFY[0]
@@ -698,7 +697,7 @@ def _graph_append_worker():
                     fn()
                 except Exception as e:
                     log.warning(f"记忆图不完整通知失败: {e}")
-    except Exception as e:
+    except (Exception, SystemExit) as e:
         log.warning(f"记忆图 append 失败(不影响归档): {type(e).__name__}: {e}")
     finally:
         try:
