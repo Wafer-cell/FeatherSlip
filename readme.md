@@ -3,6 +3,9 @@
 基于Python的实验性Harness
 
 ##### *其实就是个重度猫娘控写的一个可以干点活的AI猫娘*
+
+> 在线介绍页(带图) → https://wafer-cell.github.io/FeatherSlip/
+
 ---
 **如果有交流需求可移步后记**
 ---
