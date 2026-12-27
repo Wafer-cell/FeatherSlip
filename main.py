@@ -44,6 +44,12 @@ import tqdm
 import judge
 import lidocaine
 
+if "--fc-client" in sys.argv:
+    from FeatherChat import client as _fc_client
+    _fc_client.main()
+    raise SystemExit(0)
+
+
 LOG_DIR = utils.rel2abs_convertor("./logs")
 os.makedirs(LOG_DIR, exist_ok=True)
 LOG_FILE = os.path.join(LOG_DIR, f"{datetime.date.today().isoformat()}.log")
@@ -2040,6 +2046,21 @@ def alter_switch() -> str:
     return name
 
 
+def _launch_fc_client():
+    try:
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--fc-client"]
+        else:
+            cmd = [sys.executable, os.path.join(BASE_DIR, "FeatherChat", "client.py")]
+        subprocess.Popen(cmd, cwd=BASE_DIR,
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        root.info("head模式: 已拉起 FeatherChat 客户端 (新窗口)")
+        return True
+    except Exception as e:
+        root.exception(f"head模式: 拉起 FeatherChat 客户端失败: {e}")
+        return False
+
+
 def main():
     global messages, pending, pos_data
     install_sigint_hook()
@@ -2114,6 +2135,7 @@ def main():
     if utils.head_mode.is_set():
         if active_send.start_chatroom_watcher() is None:
             root.error("head模式: FeatherChat watcher 未启动, 本次不会有任何输入")
+        _launch_fc_client()
     shell_worker_handler()
     proc_thread = threading.Thread(target=process,daemon=True)
     proc_thread.start()
