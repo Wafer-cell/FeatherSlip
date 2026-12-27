@@ -166,6 +166,7 @@ class Chat:
             if not line:
                 continue
             if line in ("/quit", "/exit", "/q"):
+                self.post("exit", to="*", meta={"kind": "exit"})
                 break
             if line == "/pause":
                 # meta.kind=pause 是控制消息：agent 侧在 ws 线程里就分流了，

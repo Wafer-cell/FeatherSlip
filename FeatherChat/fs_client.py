@@ -84,7 +84,7 @@ class FsAdapter:
                     msg = pkt.get("msg") or {}
                     if msg.get("sender") == self.ID:
                         continue
-                    if (msg.get("meta") or {}).get("kind") == "pause":
+                    if (msg.get("meta") or {}).get("kind") in ("pause", "exit"):
                         try:
                             self.on_control(msg)
                         except Exception as e:

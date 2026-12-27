@@ -120,6 +120,11 @@ def _on_chatroom_poke(msg):
 
 
 def _on_chatroom_control(msg):
+    kind = (msg.get("meta") or {}).get("kind")
+    if kind == "exit":
+        if utils.head_mode.is_set():
+            utils.head_exit.set()
+        return
     if not utils.in_chat_mode.is_set():
         return
     try:

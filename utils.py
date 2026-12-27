@@ -60,6 +60,7 @@ active_send_reason = queue.Queue()
 in_chat_mode = threading.Event()
 input_source = "user"
 head_mode = threading.Event()
+head_exit = threading.Event()
 
 def get_foreground_window_info():
     hwnd = win32gui.GetForegroundWindow()
@@ -98,6 +99,8 @@ def customized_input(prompt:str = ""):
 def headless_input(prompt:str = ""):
     global input_source
     while True:
+        if head_exit.is_set():
+            return ""
         if active_send.wait(0.1):
             active_send.clear()
             reason = active_send_reason.get()
