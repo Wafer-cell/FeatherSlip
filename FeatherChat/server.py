@@ -219,6 +219,7 @@ async def ws_endpoint(ws: WebSocket):
         ONLINE.get(pid, set()).discard(ws)
 
 def server_upline():
+    global _SERVER
     _load_all()
     import uvicorn
     log.info("[FeatherChat] 服务器启动")
