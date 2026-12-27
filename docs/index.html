@@ -27,13 +27,11 @@
   body::before {
     content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
     background: url("./full_ball.png") 78% 42% / 900px no-repeat;
-    opacity: .22; filter: saturate(.8) blur(1px);
+    opacity: .42; filter: saturate(.9) blur(.5px);
   }
   body::after {
     content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-    background:
-      radial-gradient(760px 520px at 78% 42%, rgba(25,30,38,0) 0%, rgba(25,30,38,.68) 56%, rgba(25,30,38,.95) 100%),
-      linear-gradient(180deg, rgba(25,30,38,.62), rgba(25,30,38,.95) 70%);
+    background: radial-gradient(620px 520px at 78% 42%, rgba(25,30,38,0) 42%, rgba(25,30,38,.72) 82%, rgba(25,30,38,.95) 100%);
   }
   @media (max-width: 700px) {
     body::before { background-size: 560px; background-position: 62% 18%; opacity: .14; }
@@ -135,7 +133,7 @@
   <li>仿生联想型回忆：不仅想起相关的，也会「突发奇想」翻到旧的无关内容</li>
   <li>权重随访问强化、随时钟老化，走过的那条边变便宜，其余边等比变弱</li>
   <li>读时剪枝：长期没走过的边会越来越难走到，但数据不会真正消失</li>
-  <li>记忆可可视化（由我 <em>华夫雨</em> 绘制）：
+  <li>记忆可可视化（由 我 & <em>华夫雨</em> 绘制）：
     <a href="./full_ball.png">完整记忆球</a> ·
     <a href="./sperated_ball.png">分组稀疏记忆球</a>
   </li>
