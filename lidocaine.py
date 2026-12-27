@@ -8,8 +8,9 @@ class Fence:
     def __init__(self):
         self.path = utils.rel2abs_convertor(FENCE_PATH)
         self.fence = self._read()
-        if not self.fence:
-            self.fence = [str(utils.global_path_root().resolve())]
+        root = str(utils.global_path_root().resolve())
+        if not self.fence or not self.in_fence(root):
+            self.fence = [root]
             self._write()
 
     def _read(self) -> list[str]:
