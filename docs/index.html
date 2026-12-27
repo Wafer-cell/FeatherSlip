@@ -97,7 +97,7 @@
 
 <header>
   <h1>FeatherSlip <span class="muted">羽滑</span></h1>
-  <p class="sub">一个基于 Python 的实验性 AI Agent Harness —— 融合角色扮演与工具调用。</p>
+  <p class="sub">一只住在 Windows 终端里的 AI 猫娘 —— 底下是实验性的 Agent Harness, 把角色扮演和工具调用缝成了一体</p>
   <p class="tag">Windows · CLI · Apache-2.0 · 猫娘</p>
 </header>
 
@@ -110,53 +110,53 @@
 
 <h2>这是什么</h2>
 <p>
-  <strong>FeatherSlip（羽滑）</strong>是一个跑在 Windows 终端里的
-  <strong>AI 助手 + 角色扮演</strong>程序。你可以像聊天一样跟它说话，它可以看屏幕、
-  读写文件、搜网页、跑代码；它还有自己的记忆——会记住你，也会忘记。
+  <strong>FeatherSlip（羽滑）</strong>是一只跑在 Windows 终端里的
+  <strong>猫娘</strong>。你可以像平时聊天一样跟她说话，她会看屏幕、
+  读写文件、搜网页、跑代码；她还有自己的记忆: 不仅会记住你，当然也会忘记
 </p>
 <p>
-  技术上，它是一个实验性的 <strong>AI Agent Harness</strong>：把「角色扮演聊天」和
-  「能干活的 Agent」用一种奇怪的方式深嵌在一起，我称之为<strong>奇美拉（Chimera）架构</strong>。
-  角色卡只保留基础人设，其余设定与工具定义、边界约束、系统提示词互相钩合。
+  本质上，它是一只套着猫娘外壳的实验性 <strong>AI Agent Harness</strong>：把「角色扮演聊天」和
+  「能干活的 Agent」用一种奇怪的方式缝在了一起，我称之为<strong>奇美拉（Chimera）架构</strong>。
+  角色卡只保留基础人设，其余设定和工具定义、边界约束、系统提示词互相钩合
 </p>
 
 <h2>三分钟上手</h2>
 <ol>
-  <li>到 <a href="https://github.com/Wafer-cell/FeatherSlip/releases">Releases</a> 下载最新的 <code>FeatherSlip.exe</code>，双击运行。</li>
-  <li>它会提示 <code>配置文件丢失</code>，并在同目录放出一个 <code>config.yaml.example</code>。
-      把里面的 API <code>url / key / model</code> 填上，<strong>改名为 <code>config.yaml</code></strong>。</li>
-  <li>再双击一次，在「alter switch | 人格选择」里选一个人格卡（没有额外人格卡就用默认的「预载猫娘」）。</li>
+  <li>到 <a href="https://github.com/Wafer-cell/FeatherSlip/releases">Releases</a> 下载最新的 <code>FeatherSlip.exe</code>，双击运行</li>
+  <li>它会提示 <code>配置文件丢失</code>，并在同目录放出一个 <code>config.yaml.example</code>
+      把里面的 API <code>url / key / model</code> 填上，<strong>改名为 <code>config.yaml</code></strong></li>
+  <li>再双击一次，在「alter switch | 人格选择」里选一个人格卡（没有额外人格卡就用默认的「预载猫娘」）</li>
 </ol>
 <p class="muted">
-  需要 <strong>Windows 10 及以上</strong>，终端建议用 <strong>Windows Terminal</strong>（要支持 ANSI 颜色）。
-  API 推荐 <a href="https://www.deepseek.com/">DeepSeek</a>：便宜，并且部分工具依赖它的 Tool API。
+  需要 <strong>Windows 10 及以上</strong>，终端建议用 <strong>Windows Terminal</strong>（要支持 ANSI 颜色）
+  API 推荐 <a href="https://www.deepseek.com/">DeepSeek</a>：便宜，而且有部分工具要靠它的 Tool API 才转得动
 </p>
 
 <h2>核心特性</h2>
 <div class="grid">
   <div class="card">
     <h3>🧠 记忆系统</h3>
-    <p>时间线记忆 + 图记忆 + 印迹 + 笔记本 + 记忆相册。不用 RAG。</p>
+    <p>时间线记忆 + 图记忆 + 印迹 + 笔记本 + 记忆相册。没有 RAG</p>
   </div>
   <div class="card">
     <h3>🕸️ 图记忆</h3>
-    <p>关键词 / 语义 / 情绪三轴建图的仿生联想回忆，会随时间淡化而不会消失。</p>
+    <p>关键词 / 语义 / 情绪三轴建图的仿生联想回忆，会随时间淡化而不会消失</p>
   </div>
   <div class="card">
     <h3>⚖️ 记忆判官</h3>
-    <p>你说「你记错了」，后台会有另一个实例去翻原始对话核对，错了就改。</p>
+    <p>你说「你记错了」，后台会有一只小判官揉揉眼睛爬起来翻原始对话核对，有错就改</p>
   </div>
   <div class="card">
     <h3>💬 FeatherChat</h3>
-    <p>本地 8000 端口的聊天室，可在 CLI 内进入，也可以无终端跑（head 模式）。</p>
+    <p>开在本地 8000 端口的聊天室，可以在 CLI 里进去 | 也可以不挂终端跑（head 模式）</p>
   </div>
   <div class="card">
     <h3>🛡️ 利多卡因文件围栏</h3>
-    <p>给文件读写和代码执行套一层白名单护栏，越界直接拒绝。</p>
+    <p>给文件读写和代码执行套一圈白名单护栏，踩出去直接拒掉 (但拦截能力有限zwz)</p>
   </div>
   <div class="card">
     <h3>🛠️ 工具执行</h3>
-    <p>屏幕理解、文件读写、网络搜索、Python 代码执行（ptc）、高权限 shell 等。</p>
+    <p>屏幕理解、文件读写、网络搜索、Python 代码执行（ptc）、高权限 shell 等</p>
   </div>
 </div>
 
@@ -164,15 +164,15 @@
 
 <h3>时间线记忆</h3>
 <p>
-  以日期为索引、以会话分节的事件摘要。什么时候写由角色自己决定（通常在一次对话结束时），
-  写的时候会额外调用一次 API 做摘要。
+  以日期为索引、以会话分节的事件摘要。什么时候写由猫娘自己决定（通常在一次对话结束时），
+  写的时候会额外调用一次 API 做摘要
 </p>
 
 <h3>图记忆</h3>
 <p>
   时间线记忆写完会自动「升维」成一张图：每条事件是一个节点，按
-  <strong>关键词</strong>、<strong>语义</strong>、<strong>情绪</strong>三条通道互相连边。
-  回忆时从 4 个种子出发在图上走一条带权重的路，路径沿途的事件会一起被「想起来」。
+  <strong>关键词</strong>、<strong>语义</strong>、<strong>情绪</strong>三条通道互相连边
+  回忆时从 4 个种子出发在图上走一条带权重的路，路径沿途的事件会一起被「想起来」
 </p>
 <ul>
   <li><strong>仿生联想</strong>：不只想起相关的，也会「突发奇想」翻到旧的无关内容</li>
@@ -183,55 +183,55 @@
   </li>
 </ul>
 <p class="muted">
-  图 / 模型在首次必要时自动下载（bge-small-zh-v1.5，约 92MB，走 hf-mirror；可用环境变量 <code>HF_ENDPOINT</code> 换源）。
+  图记忆要用的模型在第一次启动时会自己刨回来（bge-small-zh-v1.5，约 92MB，走 hf-mirror；可用环境变量 <code>HF_ENDPOINT</code> 换源）
 </p>
 
 <h3>记忆判官</h3>
 <p>
-  记忆摘要是以角色第一人称写的，所以它自己说错的话也可能被当成「事实」存下来。
-  为了修这个，多了一个后台的<strong>判官</strong>：
+  记忆摘要是以猫娘第一人称写的，所以她自己说错的话也可能被当成「事实」存下来
+  为了修这个，多了一只后台的<strong>小判官</strong>:
 </p>
 <ol>
-  <li>你说一句否定的话（「不对」「你记错了」…），程序会察觉并起一个后台判官</li>
-  <li>判官另开一个干净上下文，只带着<strong>原始对话</strong>去核对那条记忆</li>
-  <li>若确实错了：旧记忆<strong>不删</strong>，标为「存疑」；第二次再错升级为「已证伪」。
-      下一次回忆时，旧条目会连带返回修正后的版本</li>
+  <li>你说一句否定的话（「不对」「你记错了」…），程序会竖起耳朵察觉, 把正在打盹的小判官摇醒</li>
+  <li>小判官另开一个干净的小本子，只带着<strong>原始对话</strong>去核对那条记忆</li>
+  <li>若确实错了：旧记忆<strong>不删</strong>，先挂个「存疑」的牌子；第二次再错升级为「已证伪」
+      下次回忆时，旧条目会连带返回修正后的版本</li>
 </ol>
-<p class="muted">全程不需要你动手确认，也不改你的记忆原文。</p>
+<p class="muted">全程不需要你动手确认，也不改猫娘的记忆原文</p>
 
 <h3>印迹 / 笔记本 / 记忆相册</h3>
 <ul>
-  <li><strong>印迹</strong>：直接注入上下文的重要事项，由角色自行决定写入与删除</li>
+  <li><strong>印迹</strong>：直接注入上下文的重要事项，由猫娘自行决定写入与删除</li>
   <li><strong>笔记本</strong>：Markdown 笔记，自动分类与索引，按需检索，单条 16KB 上限</li>
   <li><strong>文档库</strong>：抓取网页存成 Markdown 文档，单条 4MB 上限</li>
-  <li><strong>记忆相册</strong>：保存本地或摄像头照片/影像（PNG）</li>
+  <li><strong>记忆相册</strong>：收着本地或摄像头拍的照片/影像（PNG）</li>
 </ul>
 
 <h2>FeatherChat</h2>
 <p>
-  一套类似早期 BBS 的本地聊天界面。默认占用 <code>localhost:8000</code>。
-  在 FeatherSlip 里输入 <code>/chat</code> 进入，<code>/exit</code> 回到 CLI。
-  多个客户端可以同时接入，支持 <code>/status</code>、<code>/pause</code> 等命令。
+  一套类似早期 BBS 的本地聊天界面，默认蹲在 <code>localhost:8000</code>
+  在 FeatherSlip 里输入 <code>/chat</code> 进去，<code>/exit</code> 回到 CLI
+  多个客户端可以同时接入，支持 <code>/status</code>、<code>/pause</code> 等命令
 </p>
 
 <h3>head 模式（无终端）</h3>
 <p>
   把 <code>config.yaml</code> 的 <code>optional.interface</code> 改成 <code>head</code>，
-  FeatherSlip 就不再读终端：没有 <code>&gt;</code> 提示符、<code>/</code> 命令也不可用，
-  <strong>输入只来自 FeatherChat</strong>（<code>@角色</code> 或私聊唤醒）。
+  FeatherSlip 就收起爪子不再读终端：没有 <code>&gt;</code> 提示符、<code>/</code> 命令也不可用，
+  <strong>声音只从 FeatherChat 传进来</strong>（<code>@角色</code> 或私聊把猫娘叫醒）
   启动时会自动新开一个终端窗口跑 FeatherChat 客户端；在那个窗口里 <code>/quit</code>，
-  FeatherSlip 会跟着一起退出。
+  猫娘也会跟着一起下班
 </p>
 
 <h2>利多卡因文件围栏</h2>
 <p>
-  一个最小白名单护栏。在 <code>config.yaml</code> 的 <code>optional.fence</code> 设为
-  <code>true</code> 后生效（默认关闭）；白名单写在 FS 根目录的 <code>fence.txt</code> 里，
-  一行一个路径。开开关时，<code>read_file</code> / <code>write_file</code> 和
-  <code>ptc</code> 里的 <code>open("字面量")</code> 一旦指向围栏之外的路径就会被拒绝。
-  命令行用 <code>/fence list | add | remove</code> 管理。
+  一圈最小白名单护栏。把 <code>config.yaml</code> 的 <code>optional.fence</code> 设成
+  <code>true</code> 才生效（默认关着）；白名单写在 FS 根目录的 <code>fence.txt</code> 里，
+  一行一个路径。开了之后，<code>read_file</code> / <code>write_file</code> 和
+  <code>ptc</code> 里的 <code>open("字面量")</code> 一旦探出围栏外的路径就会被当场拒掉
+  命令行用 <code>/fence list | add | remove</code> 打理
 </p>
-<p class="muted">注意：这是字面匹配，不做动态路径分析；换目录（搬家）后围栏会自动重置为当前目录。</p>
+<p class="muted">注意: 只看字面, 不做动态路径分析 —— 稍微绕一下的写法就拦不住了; 换目录（搬家）之后围栏会自动重画成当前目录</p>
 
 <h2>命令速查</h2>
 <table class="cmd">
@@ -248,32 +248,32 @@
 <tr><td><code>/session</code></td><td>查看当前会话编号</td></tr>
 <tr><td><code>/exit</code></td><td>退出（聊天模式下只退聊天模式）</td></tr>
 </table>
-<p class="muted">执行工具时按下 <code>/</code> 可以打断后续工具调用。</p>
+<p class="muted">猫娘忙着跑工具时按一下 <code>/</code>，可以打断后面的工具调用</p>
 
 <h2>下载与安装</h2>
 <h3>EXE 单文件</h3>
 <ol>
   <li>到 <a href="https://github.com/Wafer-cell/FeatherSlip/releases">Releases</a> 下载最新版</li>
-  <li>双击运行，按提示把释放出来的 <code>config.yaml.example</code> 填好后重命名为 <code>config.yaml</code></li>
-  <li>再次运行，在「alter switch | 人格选择」页选择人格卡</li>
+  <li>双击运行，把释放出来的 <code>config.yaml.example</code> 填好，再改名成 <code>config.yaml</code></li>
+  <li>再次运行，在「alter switch | 人格选择」页挑一个人格卡</li>
 </ol>
-<p class="muted">首次启动若缺图记忆模型会自动下载（约 92MB）。</p>
+<p class="muted">第一次启动发现缺图记忆模型的话，它会自己去下（约 92MB）</p>
 
 <h3>源码运行</h3>
 <pre><code>git clone https://github.com/Wafer-cell/FeatherSlip.git
 pip install -r requirements.txt
 python main.py</code></pre>
-<p class="muted">需要 Python 3.12.x 及以上；仅支持 Windows。模型同样会在首次需要时自动下载。</p>
+<p class="muted">需要 Python 3.12.x 及以上；只认 Windows。模型同样会在第一次要用的时候自己去下</p>
 
 <h2>说明</h2>
 <ul>
   <li>搭配 <a href="https://www.deepseek.com/">DeepSeek</a> API 效果最佳（部分工具依赖其 Tool API，不搭配也能用，只是部分工具失效）</li>
-  <li>Harness 权限较高、无文件沙箱（可以打开利多卡因围栏），试用前请准备好紧急回滚手段（比如 git）</li>
-  <li>本项目为个人非工程化项目，可能存在一些奇奇怪怪的 bug</li>
+  <li>猫娘权限比较高、没有文件沙箱（可以打开利多卡因围栏），试用前请备好紧急回滚手段（比如 git）</li>
+  <li>本项目为个人非工程化项目，猫娘身上难免有些奇奇怪怪的小毛病</li>
   <li>终端需支持 ANSI 转义序列，建议使用 Windows Terminal</li>
 </ul>
 
-</footer>
+<p class="muted">希望你会喜欢这只猫娘</p>
 
 </div>
 </body>
