@@ -79,7 +79,7 @@ class Graph:
         return ALPHA / max(float(self.deg[i]), 1.0)
 
 
-    def normalize(self, i, stamp=True):
+    def normalize(self, i, stamp=True, only=None):
         ks = self.eidx[i]
         if not ks:
             return
@@ -94,7 +94,8 @@ class Graph:
         if stamp:
             self.lc[i] = self.clock
             for k in ks:
-                self.ec[k] = self.clock
+                if only is None or k in only:
+                    self.ec[k] = self.clock
         if tot <= 0:
             return
         inv = 1.0 / tot
@@ -134,7 +135,7 @@ class Graph:
                         self.peak[k] = min(C_MAX, c)
                     hit += 1
         for i in dict.fromkeys(path):
-            self.normalize(int(i))
+            self.normalize(int(i), only=seen)
         return hit
 
     def revive(self, i):
@@ -147,11 +148,12 @@ class Graph:
         if self.n == 0:
             return []
         act = np.array([self.activity(i) for i in range(self.n)], np.float64)
-        if (act < ALPHA).sum() >= max(3, int(self.n * frac)):
-            idx = np.nonzero(act < ALPHA)[0]
-            return [int(i) for i in idx]
         k = max(3, int(round(self.n * frac)))
-        idx = np.argsort(act)[:k]
+        idx = np.nonzero(act < ALPHA)[0]
+        if idx.size > k:
+            idx = idx[np.argsort(act[idx])[:k]]
+        if idx.size < k:
+            idx = np.argsort(act)[:k]
         return [int(i) for i in idx]
 
 

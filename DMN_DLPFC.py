@@ -14,7 +14,7 @@ if __name__ != "__main__":
     mg.set_sink(mg._silent)
 
 P_SILENT = 0.35
-CUT_ALPHA = 0.0
+CUT_ALPHA = 0.05
 
 OUT = os.path.join(HERE, "memgraph", "main")
 

@@ -3,7 +3,7 @@ import numpy as np
 
 L_MAX = 12
 LAM_Q = 1.5
-LAM_A = 0.5
+LAM_A = 0.0
 LAM_W = 0.5
 ACT_FLOOR = 0.05
 
