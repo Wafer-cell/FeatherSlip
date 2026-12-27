@@ -19,6 +19,7 @@ import subprocess
 import argparse
 import base64
 import urllib.parse
+import urllib.request
 from pyripgrep import Grep
 from rglob import find_all
 import memory
@@ -37,7 +38,9 @@ import plugin
 import notebook
 import mem_camera
 import switcher
-from FeatherChat import client,fs_client,server
+from FeatherChat import fs_client,server
+import memgraph
+import tqdm
 
 LOG_DIR = utils.rel2abs_convertor("./logs")
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -145,7 +148,7 @@ class Toaster:
         else:
             root.warning(" config.yaml/optional/notification_level 为无效参数, 将以essential等级运行")
 
-    def template(self,template_id:typing.Literal["finish","startup","tool_call","tool_call_finish"],tool_name:str = ""):
+    def template(self,template_id:typing.Literal["finish","startup","tool_call","tool_call_finish","graph_incomplete"],tool_name:str = ""):
         ESSENTIAL = ["startup", "finish", "graph_incomplete"]
         toast = winotify.Notification("FeatherSlip","(＃°Д°)","这行字“理论上”不应该出现...对吧...?")
         if not self.enabled:
@@ -1664,6 +1667,41 @@ def _refill_worker():
         root.exception(f"[refill] 失败: {e}")
         toaster.toast(f"{type(e).__name__}: {e}", "修补失败")
 
+def fetch_model():
+    url = "https://hf-mirror.com/Xenova/bge-small-zh-v1.5/resolve/main/"
+    FILES:list[tuple[str,str,int|None]] = [
+    ("onnx/model.onnx", "onnx_model.onnx", 94851877),
+    ("tokenizer.json", "tokenizer.json", 439125),
+    ("config.json", "config.json", 716),
+    ("tokenizer_config.json", "tokenizer_config.json", 367),
+    ("special_tokens_map.json", "special_tokens_map.json", 125),
+    ("vocab.txt", "vocab.txt", 109540),
+    ]
+    utils.rel2abs_convertor("./models/bge-small-zh-v1.5").mkdir(parents=True,exist_ok=True)
+    base = utils.rel2abs_convertor("./models/bge-small-zh-v1.5")
+    for index in tqdm.trange(len(FILES)):
+        file = FILES[index]
+        url_path,dest,size = file
+        destination = base.joinpath(dest)
+        temp = base.joinpath(f"{dest}.tmp")
+        url_full = url + url_path
+        got = 0
+        last = 0
+        req = urllib.request.Request(url_full, headers={"User-Agent": "FeatherSlip-fetch/1.0"})
+        with open(temp,"wb") as f,urllib.request.urlopen(req, timeout=60) as r:
+            total = int(r.headers.get("Content-Length") or 0)
+            total_blocks = -(-total // 1024)
+            for _ in tqdm.trange(total_blocks,desc=dest, unit="KiB", leave=False):
+                block = r.read(1024)
+                if not block:
+                    break
+                f.write(block)
+                got += len(block)
+            if total and got != total:
+                os.remove(temp)
+                print(f"下载不完整: {dest} ({got} / {total})")
+                raise
+        os.replace(temp,destination)
 
 def command_dispatcher(command:str) -> str:
     """处理以 / 开头的行内命令, 不进 messages。
@@ -1954,6 +1992,14 @@ def main():
     plugin.load_all(notify=toaster.toast)
     root.debug(f"当前总tool数: {len(tool_defs.TOOLS) + len(plugin.registry.schemas)}")
     os.system("cls")
+    if not memgraph._has_model(str(utils.global_path_root())):
+        print(_useless_but_nice_splash())
+        print(f"FeatherSlip CLI \n\nExperimental Harness \n\n{"═" * renderer.CON_LINE_LEN}\n")
+        print("将开始下载图记忆模型...")
+        root.info("图记忆用模型缺失, 正在下载...")
+        fetch_model()
+        root.info("图记忆模型下载完成")
+        os.system("cls")
     print(_useless_but_nice_splash())
     print(f"FeatherSlip CLI \n\nExperimental Harness \n\n{"═" * renderer.CON_LINE_LEN}\n")
     default = memorizer.metadata.get("default")
