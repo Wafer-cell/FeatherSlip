@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FeatherSlip 羽滑 | 实验性 Agent Harness 与 AI 猫娘</title>
+<meta name="description" content="FeatherSlip（羽滑）是一个基于 Python 的实验性 AI Agent Harness：融合角色扮演与工具调用的奇美拉架构，自带时间线记忆、图记忆、笔记本、FeatherChat 聊天室与本地工具执行。Windows 桌面运行，开源（Apache-2.0）。">
+<meta name="keywords" content="FeatherSlip, 羽滑, AI Harness, Agent, 猫娘, 图记忆, 记忆系统, LLM, Python, 角色扮演, RP, FeatherChat">
+<link rel="canonical" href="https://wafer-cell.github.io/FeatherSlip/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="FeatherSlip 羽滑 | 实验性 Agent Harness">
+<meta property="og:description" content="一个实验性的 AI Agent Harness，融合角色扮演与工具调用。时间线记忆、图记忆、FeatherChat、本地工具执行。">
+<meta property="og:url" content="https://wafer-cell.github.io/FeatherSlip/">
+<style>
+  :root {
+    --bg: #0e1116; --fg: #e6edf3; --muted: #8b949e;
+    --line: #21262d; --accent: #6ea8fe; --card: #161b22;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    line-height: 1.7;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 56px 24px 80px; }
+  header h1 { font-size: 44px; margin: 0 0 6px; letter-spacing: .5px; }
+  header .sub { color: var(--muted); font-size: 16px; margin: 0 0 4px; }
+  header .tag { color: var(--muted); font-size: 14px; }
+  .links { margin: 28px 0 40px; display: flex; flex-wrap: wrap; gap: 10px; }
+  .links a {
+    display: inline-block; padding: 8px 16px; border: 1px solid var(--line);
+    border-radius: 8px; color: var(--fg); text-decoration: none; font-size: 14px;
+    background: var(--card);
+  }
+  .links a:hover { border-color: var(--accent); color: var(--accent); }
+  .links a.primary { border-color: var(--accent); color: var(--accent); }
+  h2 { font-size: 22px; margin: 44px 0 12px; border-left: 3px solid var(--accent); padding-left: 12px; }
+  h3 { font-size: 17px; margin: 24px 0 8px; }
+  p { margin: 8px 0; }
+  ul { margin: 8px 0; padding-left: 22px; }
+  li { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 14px; }
+  code {
+    background: #1f2630; padding: 1px 6px; border-radius: 4px;
+    font-family: Consolas, "Cascadia Code", monospace; font-size: 13px;
+  }
+  pre {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.5;
+  }
+  pre code { background: none; padding: 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 16px 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; }
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>FeatherSlip <span class="muted">羽滑</span></h1>
+  <p class="sub">一个基于 Python 的实验性 AI Agent Harness —— 融合角色扮演与工具调用。</p>
+  <p class="tag">Windows · CLI · Apache-2.0 · 猫娘</p>
+</header>
+
+<nav class="links">
+  <a class="primary" href="https://github.com/Wafer-cell/FeatherSlip/releases">下载 Release</a>
+  <a href="https://github.com/Wafer-cell/FeatherSlip">GitHub 仓库</a>
+  <a href="https://github.com/Wafer-cell/FeatherSlip#readme">README</a>
+  <a href="https://github.com/Wafer-cell/FeatherSlip/issues">Issues</a>
+</nav>
+
+<h2>这是什么</h2>
+<p>
+  <strong>FeatherSlip（羽滑）</strong>是一个实验性的
+  <strong>AI Agent Harness</strong>：把「角色扮演聊天」和「能干活的 Agent」用一种奇怪的方式深嵌在一起，
+  作者称之为<strong>奇美拉（Chimera）架构</strong>。
+  角色卡只保留基础人设，其余设定与 Harness 的工具定义、边界约束、系统提示词互相钩合，
+  最终让角色拥有 Harness 提供的元认知。
+</p>
+<p>
+  它跑在 Windows 终端里（纯 CLI，没有前端页面），无沙箱，权限较高，适合愿意折腾的开发者。
+</p>
+
+<h2>核心特性</h2>
+<div class="grid">
+  <div class="card">
+    <h3>🧠 记忆系统</h3>
+    <p>时间线记忆 + 图记忆 + 印迹 + 笔记本 + 记忆相册。不用 RAG。</p>
+  </div>
+  <div class="card">
+    <h3>🕸️ 图记忆</h3>
+    <p>关键词 / 语义 / 情绪三轴建图的仿生联想回忆，会随时间淡化而不会消失。</p>
+  </div>
+  <div class="card">
+    <h3>💬 FeatherChat</h3>
+    <p>本地 8000 端口的聊天室，HTTP + WebSocket，可在 CLI 内进入。</p>
+  </div>
+  <div class="card">
+    <h3>🛠️ 工具执行</h3>
+    <p>屏幕理解、文件读写、网络搜索、Python 代码执行（ptc）、高权限 shell 等。</p>
+  </div>
+</div>
+
+<h2>记忆系统</h2>
+<h3>时间线记忆</h3>
+<p>以时间为索引、以会话分节的事件摘要。由角色（模型）自行决定何时构建，归档时会额外调用一次 API 做记忆抽提。</p>
+
+<h3>图记忆</h3>
+<p>
+  在时间线记忆完成记录后自动入图。每条事件是一个节点，按<strong>关键词</strong>、<strong>语义</strong>、
+  <strong>情绪</strong>三条通道独立建边；回忆时从四个种子出发在图上做带权随机游走，
+  路径沿途的事件会一起被「想起来」。
+</p>
+<ul>
+  <li>仿生联想型回忆：不仅想起相关的，也会「突发奇想」翻到旧的无关内容</li>
+  <li>权重随访问强化、随时钟老化，走过的那条边变便宜，其余边等比变弱</li>
+  <li>读时剪枝：长期没走过的边会越来越难走到，但数据不会真正消失</li>
+  <li>记忆可可视化（由作者 <em>华夫雨</em> 绘制）：
+    <a href="./full_ball.png">完整记忆球</a> ·
+    <a href="./sperated_ball.png">分组稀疏记忆球</a>
+  </li>
+</ul>
+
+<h3>印迹 / 笔记本 / 记忆相册</h3>
+<ul>
+  <li><strong>印迹</strong>：直接注入上下文的重要事项，由角色自行决定写入与删除</li>
+  <li><strong>笔记本</strong>：Markdown 笔记，自动分类与索引，按需检索，单条 16KB 上限</li>
+  <li><strong>文档库</strong>：抓取网页存成 Markdown 文档，单条 4MB 上限</li>
+  <li><strong>记忆相册</strong>：保存本地或摄像头照片/影像（PNG）</li>
+</ul>
+
+<h2>FeatherChat</h2>
+<p>
+  一套类似早期 BBS 的本地聊天界面。默认占用 <code>localhost:8000</code>，
+  在主程序内输入 <code>/chat</code> 进入，<code>/exit</code> 返回 CLI。
+  多个客户端可以同时接入，支持 <code>/status</code>、<code>/pause</code> 等命令。
+</p>
+
+<h2>下载与安装</h2>
+<h3>EXE 单文件</h3>
+<ol>
+  <li>到 <a href="https://github.com/Wafer-cell/FeatherSlip/releases">Releases</a> 下载最新版</li>
+  <li>双击运行，按提示把释放出来的 <code>config.yaml.example</code> 填好后重命名为 <code>config.yaml</code></li>
+  <li>再次运行，在「alter switch | 人格选择」页选择人格卡</li>
+</ol>
+<p class="muted">图记忆的向量模型（bge-small-zh-v1.5）需另行下载，详见 Releases 的说明。</p>
+
+<h3>源码运行</h3>
+<pre><code>git clone https://github.com/Wafer-cell/FeatherSlip.git
+pip install -r requirements.txt
+python fetch_model.py
+python main.py</code></pre>
+<p class="muted">需要 Python 3.12.x 及以上；仅支持 Windows。</p>
+
+<h2>说明</h2>
+<ul>
+  <li>搭配 <a href="https://www.deepseek.com/">DeepSeek</a> API 效果最佳（部分工具依赖其 Tool API，不搭配也能用，只是部分工具失效）</li>
+  <li>Harness 权限较高、无文件沙箱，试用前请准备好紧急回滚手段（比如 git）</li>
+  <li>本项目为个人非工程化项目，可能存在一些奇奇怪怪的 bug</li>
+  <li>终端需支持 ANSI 转义序列，建议使用 Windows Terminal</li>
+</ul>
+
+<footer>
+  <p>
+    FeatherSlip · 羽滑 ·
+    <a href="https://github.com/Wafer-cell/FeatherSlip">GitHub</a> ·
+    <a href="https://github.com/Wafer-cell/FeatherSlip/blob/main/LICENSE">Apache-2.0</a>
+  </p>
+  <p>希望你喜欢这个项目。</p>
+</footer>
+
+</div>
+</body>
+</html>
