@@ -138,6 +138,17 @@ def _get_store(out, cut_alpha=None):
     return obj
 
 
+def _revisions(out):
+    p = os.path.join(out, "revisions.json")
+    try:
+        with io.open(p, encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        return {}
+    items = d.get("items") if isinstance(d, dict) else None
+    return items if isinstance(items, dict) else {}
+
+
 def recall(query, d=0.3, k=8, lam=None, lam_a=None, p_silent=None,
            commit=False, out=OUT, seed="", summary_chars=120, lam_w=None,
            cut_alpha=None):
@@ -181,6 +192,7 @@ def recall(query, d=0.3, k=8, lam=None, lam_a=None, p_silent=None,
     seq = wk.walk(st.adj, sd, d, prefer=sd[1], qsim=qsim, lam=lam,
                   act=st.act, lam_act=lam_a, lam_w=lam_w) or sd
 
+    revs = _revisions(out)
     items, seen, tot = [], set(), 0.0
     for i in seq:
         i = int(i)
@@ -188,13 +200,20 @@ def recall(query, d=0.3, k=8, lam=None, lam_a=None, p_silent=None,
             continue
         seen.add(i)
         nd = st.nodes[i]
-        items.append({
+        item = {
             "idx": i,
+            "addr": nd.get("addr", ""),
             "date": nd["date"],
             "title": nd["title"],
             "summary": (nd["summary"] or "")[:summary_chars],
             "sem": round(float(qsim[i]), 3),
-        })
+        }
+        rev = revs.get(nd.get("addr", ""))
+        if isinstance(rev, dict):
+            item["rev"] = {"state": rev.get("state", "contested"),
+                            "title": rev.get("title", ""),
+                            "sum": rev.get("sum", "")}
+        items.append(item)
         tot += float(qsim[i])
         if len(items) >= k:
             break

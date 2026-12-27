@@ -41,6 +41,7 @@ import switcher
 from FeatherChat import fs_client,server
 import memgraph
 import tqdm
+import judge
 
 LOG_DIR = utils.rel2abs_convertor("./logs")
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -633,7 +634,12 @@ def recall_graph_process(collect,messages:list):
                 lines.append("(已写回: counter+1 的边 %d 条, clock %d -> %d)"
                              % (c["edges"], c["clock_before"], c["clock_after"]))
             for n, it in enumerate(res["items"], 1):
-                lines.append("[%d] %s | %s | %s" % (n, it["date"], it["title"], it["summary"]))
+                _line = "[%d] %s | %s | %s" % (n, it.get("addr", it["date"]), it["title"], it["summary"])
+                _rev = it.get("rev")
+                if isinstance(_rev, dict):
+                    _label = "存疑" if _rev.get("state") == "contested" else "已证伪"
+                    _line += "  [%s → %s | %s]" % (_label, _rev.get("title", ""), _rev.get("sum", ""))
+                lines.append(_line)
             content = "\n".join(lines)
         except _EmptyGraph:
             content = ("图式回忆: 这张图还是空的(还没有任何事件被吸进去), 这次没有可回忆的东西。"
@@ -2073,6 +2079,14 @@ def main():
                         _blines.append("[FeatherChat 群发] {}: {}".format(_bm.get("sender", "?"), _bbody))
                     messages.append({"role": "user", "content": "\n".join(_blines)})
                 messages.append(user_decorator({"role": "user", "content": dat}))
+                if utils.input_source == "user":
+                    try:
+                        judge.maybe_spawn(c, con_core["model"], dat, messages, _graph_dir(), root)
+                    except Exception:
+                        root.exception("记忆判官启动失败")
+                for _note in judge.take_notifications():
+                    messages.append({"role": "user", "content": _note})
+                    root.info(f"记忆修订通知注入: {_note[:120]}")
                 if utils.input_source == "active_send":
                     root.info(f"主动唤醒输入 {len(dat)} 字符, 上下文 {len(messages)} 条")
                 else:
