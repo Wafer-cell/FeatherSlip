@@ -455,7 +455,7 @@ def cmd_init(args):
         "n": 0, "built": time.strftime("%Y-%m-%d %H:%M:%S"),
         "tau_kw": TAU_KW, "nei_kw": NEI_KW, "nei_sem": NEI_SEM,
         "nei_emo": NEI_EMO, "emo_scale": EMO_SCALE,
-        "incomplete": (not emo_ok),
+        "incomplete": False, "emo_missing": 0,
         "w_cap": W_CAP, "w_floor": W_FLOOR, "w_sim": W_SIM,
         "w_init": "clamp(w_cap, w_sim*sim + (1-w_sim)*(1/deg))",
         "edges": [], "peak": [], "w_init_list_missing": True,
