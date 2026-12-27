@@ -42,6 +42,7 @@ from FeatherChat import fs_client,server
 import memgraph
 import tqdm
 import judge
+import lidocaine
 
 LOG_DIR = utils.rel2abs_convertor("./logs")
 os.makedirs(LOG_DIR, exist_ok=True)
@@ -506,6 +507,11 @@ def ptc_handle(collect,messages:list):
             "  3. 系统 PATH 里的 python"
         )})
         return messages
+    if _fence_on():
+        _bad = _fence_check_ptc(code)
+        if _bad:
+            messages.append({"role": "tool", "tool_call_id": collect["id"], "content": _fence_deny(_bad)})
+            return messages
     with open(script, "w", encoding="utf-8") as f:
         f.write(code)
 
@@ -940,6 +946,9 @@ def keyboard_input_process(collect,messages:list):
 
 def read_file(collect,messages:list):
     path:str = json.loads(collect["params"])["file_path"]
+    if _fence_on() and not _fence_obj().in_fence(path):
+        messages.append({"role": "tool", "tool_call_id": collect["id"], "content": _fence_deny(path)})
+        return messages
     content = ""
     if os.path.exists(path):
         if os.path.isdir(path):
@@ -988,6 +997,9 @@ def write_file(collect,messages:list):
     path = json.loads(collect["params"])["file_path"]
     content = json.loads(collect["params"])["content"]
     mode = json.loads(collect["params"])["mode"]
+    if _fence_on() and not _fence_obj().in_fence(path):
+        messages.append({"role": "tool", "tool_call_id": collect["id"], "content": _fence_deny(path)})
+        return messages
     result = ""
     if os.path.exists(path):
         if os.path.isdir(path):
@@ -1496,6 +1508,7 @@ COMMAND_HELP = (
     ("/exit", "退出, 本次不写 dump; 聊天模式下只退出聊天模式"),
     ("/restart", "重启FeatherSlip, 会自动恢复上下文"),
     ("/refill", "给记忆图补打情绪分并重建边"),
+    ("/fence", "文件围栏: /fence list | add <path> | remove <path>"),
 )
 
 
@@ -1652,6 +1665,63 @@ def _chat_send_line(text:str):
 def _graph_dir() -> str:
     d = os.environ.get("FS_V2_GRAPH_DIR", "./memgraph/main")
     return d if os.path.isabs(d) else os.path.normpath(os.path.join(BASE_DIR, d))
+
+
+_FENCE: list[lidocaine.Fence | None] = [None]
+
+
+def _fence_obj():
+    if _FENCE[0] is None:
+        _FENCE[0] = lidocaine.Fence()
+    return _FENCE[0]
+
+
+def _fence_on() -> bool:
+    v = con_optional.get("fence", False)
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _fence_deny(path: str) -> str:
+    return f"[利多卡因]: 文件访问越界, 文件:{path} 不在安全围栏内"
+
+
+def _ptc_open_paths(code: str) -> list:
+    out = []
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return out
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
+        if name != "open":
+            continue
+        arg = node.args[0] if node.args else None
+        if arg is None:
+            for kw in node.keywords:
+                if kw.arg == "file":
+                    arg = kw.value
+                    break
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            out.append(arg.value)
+    return out
+
+
+def _fence_check_ptc(code: str) -> str:
+    f = _fence_obj()
+    for p in _ptc_open_paths(code):
+        if not p.strip():
+            continue
+        try:
+            if not f.in_fence(p):
+                return p
+        except Exception:
+            continue
+    return ""
 
 
 def _refill_worker():
@@ -1830,6 +1900,21 @@ def command_dispatcher(command:str) -> str:
         msg = chat_mode_exit()
         if msg:
             say(msg)
+        return "consumed"
+
+    if com == "fence":
+        f = _fence_obj()
+        parts2 = arg.split(maxsplit=1)
+        act = parts2[0].lower() if parts2 else ""
+        if act == "list" or not act:
+            for x in f.list_fence():
+                say(x)
+        elif act == "add" and len(parts2) > 1:
+            say(f"已加入围栏: {parts2[1]}" if f.add_fence(parts2[1]) else f"已在围栏内: {parts2[1]}")
+        elif act == "remove" and len(parts2) > 1:
+            say(f"已移出围栏: {parts2[1]}" if f.remove_fence(parts2[1]) else f"不在围栏内: {parts2[1]}")
+        else:
+            say("用法: /fence list | /fence add <path> | /fence remove <path>")
         return "consumed"
 
     say(f"未知命令: /{com} , 试试 /help")
