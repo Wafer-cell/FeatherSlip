@@ -49,12 +49,17 @@ def _silent(_text):
 MODEL_REL = os.path.join("models", "bge-small-zh-v1.5")
 
 
+def _has_model(base: str) -> str:
+    cand = os.path.join(base, MODEL_REL)
+    return cand if os.path.isfile(os.path.join(cand, "onnx_model.onnx")) else ""
+
+
 def _repo_model() -> str:
     d = os.path.dirname(os.path.abspath(__file__))
     for _ in range(4):
-        cand = os.path.join(d, MODEL_REL)
-        if os.path.isfile(os.path.join(cand, "onnx_model.onnx")):
-            return cand
+        found = _has_model(d)
+        if found:
+            return found
         up = os.path.dirname(d)
         if up == d:
             break
@@ -67,6 +72,8 @@ def model_dir() -> str:
     if v:
         return v
     found = _repo_model()
+    if not found and getattr(sys, "frozen", False):
+        found = _has_model(os.path.dirname(sys.executable))
     if found:
         return found
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
@@ -100,6 +107,10 @@ class Embedder:
         tk_path = os.path.join(md, "tokenizer.json")
         for p in (onnx_path, tk_path):
             if not os.path.isfile(p):
+                if getattr(sys, "frozen", False):
+                    raise SystemExit("模型文件缺失: %s\n"
+                                     "把 bge-small-zh-v1.5 解压到 %s"
+                                     % (p, os.path.join(os.path.dirname(sys.executable), MODEL_REL)))
                 raise SystemExit("模型文件缺失: %s\n"
                                  "跑 python fetch_model.py 下到仓库 models/ 下" % p)
 
