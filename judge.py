@@ -177,16 +177,24 @@ def _run(client, model, ctx, addrs, out, log):
     try:
         cands = [c for c in (resolve(a) for a in addrs) if c]
         if not cands:
+            if log is not None:
+                log.info("记忆判官: 候选 addr 一条都没解析出来 %s" % addrs)
             return
         block = _cand_text(cands)
         verdict = _ask1(client, model, ctx, block)
+        if log is not None:
+            log.info("记忆判官 round1: %r  (addr %s)" % (verdict[:40], addrs))
         if verdict.strip().strip(".").lower() != "true":
             return
         rec = _ask2(client, model, ctx, block)
+        if log is not None:
+            log.info("记忆判官 round2: %r" % (str(rec)[:200],))
         if not rec:
             return
         addr = str(rec.get("addr") or "").strip()
         if addr not in [c["addr"] for c in cands]:
+            if log is not None:
+                log.info("记忆判官: 返回的 addr %r 不在候选里" % addr)
             return
         title = str(rec.get("title") or "").strip()[:80]
         sum_ = str(rec.get("sum") or "").strip()[:400]
@@ -212,12 +220,18 @@ def maybe_spawn(client, model, text, messages, out, log=None):
         return False
     addrs = find_addrs(messages)
     if not addrs:
+        if log is not None:
+            log.info("记忆判官: 命中纠正词但没有 addr 候选, 跳过")
         return False
     now = time.time()
     if _BUSY[0] or now - _LAST[0] < COOLDOWN:
+        if log is not None:
+            log.info("记忆判官: busy=%s 冷却=%.0fs, 跳过" % (_BUSY[0], now - _LAST[0]))
         return False
     _LAST[0] = now
     _BUSY[0] = True
+    if log is not None:
+        log.info("记忆判官: 启动 (addr %s)" % addrs)
     ctx = _context_text(messages)
     threading.Thread(target=_run, args=(client, model, ctx, addrs, out, log),
                      daemon=True, name="memory-judge").start()
