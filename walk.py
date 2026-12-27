@@ -1,30 +1,63 @@
-import io, os, json, heapq
+import io, os, json, heapq, math
 import numpy as np
 
 L_MAX = 12
 LAM_Q = 1.5
 LAM_A = 0.5
+LAM_W = 0.5
 ACT_FLOOR = 0.05
 
+try:
+    import weights as _wgt
+except Exception:
+    _wgt = None
 
-def load_adj(path):
+
+def _eff_w(e, k, clk, ec, pk):
+    w = float(e[4])
+    if _wgt is None or not ec or k >= len(ec):
+        return w
+    age = clk - int(ec[k])
+    if age <= 0:
+        return w
+    peak = int(pk[k]) if pk and k < len(pk) else int(e[5])
+    return w * math.exp(-_wgt.P_DECAY * _wgt.m_of(peak) * age)
+
+
+def load_adj(path, cut_alpha=0.0):
     with io.open(path, encoding="utf-8") as f:
         gd = json.load(f)
     n = gd["n"]
     adj = [dict() for _ in range(n)]
-    for a, b, k, sim, w, c in gd["edges"]:
-        a, b = int(a), int(b)
+    clk = int(gd.get("clock", 0))
+    ec = gd.get("edge_clock") or []
+    pk = gd.get("peak") or []
+    for k, e in enumerate(gd["edges"]):
+        a, b = int(e[0]), int(e[1])
+        sim = float(e[3])
         cur = adj[a].get(b)
         if cur is None or sim > cur[1]:
-            adj[a][b] = (int(k), float(sim))
-            adj[b][a] = (int(k), float(sim))
+            adj[a][b] = (int(e[2]), sim, _eff_w(e, k, clk, ec, pk))
+    if cut_alpha and cut_alpha > 0.0:
+        deg = [len(x) for x in adj]
+        for u in range(n):
+            if deg[u] == 0:
+                continue
+            th = float(cut_alpha) / deg[u]
+            for v in [v for v, t in adj[u].items() if t[2] < th]:
+                del adj[u][v]
     return adj
 
 
-def cost(u, v, s, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A):
+def cost(u, v, s, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A,
+         w=None, lam_w=LAM_W, deg=0):
     c = (1.0 - d) * (1.0 - s) + d * s
     if qsim is not None and lam > 0.0:
         c += lam * (1.0 - float(qsim[v]))
+    if w is not None and lam_w > 0.0 and deg > 0:
+        r = float(w) * deg
+        if r < 0.999:
+            c *= 1.0 + lam_w * (1.0 / max(r, ACT_FLOOR) - 1.0)
     if act is not None and lam_act > 0.0:
         a = float(act[v])
         if a < 0.999:
@@ -32,7 +65,8 @@ def cost(u, v, s, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A):
     return c
 
 
-def build_cost(adj, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A):
+def build_cost(adj, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A,
+               lam_w=LAM_W):
     n = len(adj)
     C = np.full((n, n), np.inf, np.float64)
     qpen = None
@@ -45,10 +79,17 @@ def build_cost(adj, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A):
         mult[a >= 0.999] = 1.0
     for u in range(n):
         row = C[u]
-        for v, (k, s) in adj[u].items():
+        nbrs = adj[u]
+        deg = len(nbrs)
+        for v, t in nbrs.items():
+            s = t[1]
             c = (1.0 - d) * (1.0 - s) + d * s
             if qpen is not None:
                 c += qpen[v]
+            if lam_w > 0.0 and deg > 0 and len(t) > 2:
+                r = float(t[2]) * deg
+                if r < 0.999:
+                    c *= 1.0 + lam_w * (1.0 / max(r, ACT_FLOOR) - 1.0)
             row[v] = c
         if mult is not None:
             row *= mult
@@ -56,10 +97,10 @@ def build_cost(adj, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A):
 
 
 def dijkstra(adj, src, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A,
-             max_pops=200000, C=None):
+             max_pops=200000, C=None, lam_w=LAM_W):
     n = len(adj)
     if C is None:
-        C = build_cost(adj, d, qsim, lam, act, lam_act)
+        C = build_cost(adj, d, qsim, lam, act, lam_act, lam_w)
     dist = np.full(n, np.inf, np.float64)
     prev = np.full(n, -1, np.int32)
     dist[src] = 0.0
@@ -91,10 +132,10 @@ def path_of(dist, prev, s, t):
 
 
 def dp_steps(adj, src, tgt, steps, d, qsim=None, lam=LAM_Q, act=None,
-             lam_act=LAM_A, C=None):
+             lam_act=LAM_A, C=None, lam_w=LAM_W):
     n = len(adj)
     if C is None:
-        C = build_cost(adj, d, qsim, lam, act, lam_act)
+        C = build_cost(adj, d, qsim, lam, act, lam_act, lam_w)
     layer = np.full(n, np.inf, np.float64)
     layer[src] = 0.0
     prevv = np.full(n, -1, np.int32)
@@ -122,9 +163,10 @@ def dp_steps(adj, src, tgt, steps, d, qsim=None, lam=LAM_Q, act=None,
     return seq[::-1]
 
 
-def segment(adj, a, b, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A, C=None):
+def segment(adj, a, b, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A, C=None,
+            lam_w=LAM_W):
     if C is None:
-        C = build_cost(adj, d, qsim, lam, act, lam_act)
+        C = build_cost(adj, d, qsim, lam, act, lam_act, lam_w)
     dist, prev = dijkstra(adj, a, d, C=C)
     short = path_of(dist, prev, a, b)
     if short is None:
@@ -140,10 +182,11 @@ def segment(adj, a, b, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A, C=None)
     return seq if seq else short
 
 
-def tsp_order(adj, seeds, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A, C=None):
+def tsp_order(adj, seeds, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A, C=None,
+              lam_w=LAM_W):
     k = len(seeds)
     if C is None:
-        C = build_cost(adj, d, qsim, lam, act, lam_act)
+        C = build_cost(adj, d, qsim, lam, act, lam_act, lam_w)
     D = {}
     for s in seeds:
         dist, prev = dijkstra(adj, s, d, C=C)
@@ -181,11 +224,11 @@ def tsp_order(adj, seeds, d, qsim=None, lam=LAM_Q, act=None, lam_act=LAM_A, C=No
 
 
 def walk(adj, seeds, d=0.0, prefer=None, qsim=None, lam=LAM_Q, act=None,
-         lam_act=LAM_A):
+         lam_act=LAM_A, lam_w=LAM_W):
     seeds = list(dict.fromkeys(seeds))
     if len(seeds) < 2:
         return seeds
-    C = build_cost(adj, d, qsim, lam, act, lam_act)
+    C = build_cost(adj, d, qsim, lam, act, lam_act, lam_w)
     order = tsp_order(adj, seeds, d, C=C)
     if order is None:
         return None

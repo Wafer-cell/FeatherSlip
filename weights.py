@@ -139,14 +139,14 @@ class Graph:
 
     def revive(self, i):
         i = int(i)
-        before = self.wsum(i)
+        before = self.activity(i)
         self.normalize(i)
         return max(0, len(self.eidx[i])) if before < ALPHA else 0
 
     def silent_nodes(self, frac=0.15):
         if self.n == 0:
             return []
-        act = np.array([self.wsum(i) for i in range(self.n)], np.float64)
+        act = np.array([self.activity(i) for i in range(self.n)], np.float64)
         if (act < ALPHA).sum() >= max(3, int(self.n * frac)):
             idx = np.nonzero(act < ALPHA)[0]
             return [int(i) for i in idx]

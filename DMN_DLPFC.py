@@ -14,18 +14,19 @@ if __name__ != "__main__":
     mg.set_sink(mg._silent)
 
 P_SILENT = 0.35
+CUT_ALPHA = 0.0
 
 OUT = os.path.join(HERE, "memgraph", "main")
 
 
 class Store:
-    def __init__(self, out=OUT):
+    def __init__(self, out=OUT, cut_alpha=CUT_ALPHA):
         nodes, vocab, meta, embs, kwembs = mg._load_store(out)
         self.nodes = nodes
         self.embs = embs
         self.vocab = vocab
         self.kwembs = kwembs
-        self.adj = wk.load_adj(os.path.join(out, "graph.json"))
+        self.adj = wk.load_adj(os.path.join(out, "graph.json"), cut_alpha)
         self.n = len(nodes)
         self.kw_idx = []
         widx = vocab
@@ -37,6 +38,7 @@ class Store:
                     arr.append(int(i))
             self.kw_idx.append(arr)
         self.wg = None
+        self._wids: set[int] = set()
         if wgt is not None:
             try:
                 self.wg = wgt.Graph(out)
@@ -107,8 +109,8 @@ class Store:
 
 
 
-_ST = {"obj": None, "key": None}
-_EMB = None
+_ST: dict[str, object] = {"obj": None, "key": None}
+_EMB: "mg.Embedder | None" = None
 
 
 def _quiet():
@@ -124,24 +126,30 @@ def _get_emb():
     return _EMB
 
 
-def _get_store(out):
+def _get_store(out, cut_alpha=None):
+    cut_alpha = CUT_ALPHA if cut_alpha is None else float(cut_alpha)
     gj = os.path.join(out, "graph.json")
-    key = (out, os.path.getmtime(gj) if os.path.exists(gj) else 0.0)
-    if _ST["obj"] is None or _ST["key"] != key:
-        _ST["obj"] = Store(out)
+    key = (out, os.path.getmtime(gj) if os.path.exists(gj) else 0.0, cut_alpha)
+    obj = _ST["obj"]
+    if not isinstance(obj, Store) or _ST["key"] != key:
+        obj = Store(out, cut_alpha)
+        _ST["obj"] = obj
         _ST["key"] = key
-    return _ST["obj"]
+    return obj
 
 
 def recall(query, d=0.3, k=8, lam=None, lam_a=None, p_silent=None,
-           commit=False, out=OUT, seed="", summary_chars=120):
+           commit=False, out=OUT, seed="", summary_chars=120, lam_w=None,
+           cut_alpha=None):
     lam = wk.LAM_Q if lam is None else float(lam)
     lam_a = wk.LAM_A if lam_a is None else float(lam_a)
+    lam_w = wk.LAM_W if lam_w is None else float(lam_w)
+    cut_alpha = CUT_ALPHA if cut_alpha is None else float(cut_alpha)
     p_silent = P_SILENT if p_silent is None else float(p_silent)
     k = max(1, int(k))
     d = min(1.0, max(0.0, float(d)))
 
-    st = _get_store(out)
+    st = _get_store(out, cut_alpha)
     if st.n == 0:
         return {"query": query, "kw": [], "seeds": [], "s4": "", "path_len": 0,
                 "items": [], "mean_sem": 0.0, "empty": True}
@@ -150,7 +158,7 @@ def recall(query, d=0.3, k=8, lam=None, lam_a=None, p_silent=None,
     qv = mg.encode_query(_get_emb(), [query])[0]
 
     rng = np.random.default_rng(
-        int(hashlib.md5((seed or query).encode("utf-8")).hexdigest()[:8], 16))
+        int(hashlib.md5(seed.encode("utf-8")).hexdigest()[:8], 16) if seed else None)
     qsim = st.sem_score(qv)
     sd, extra = st.seeds(query, qv, words, rng, p_silent=p_silent)
     sk, ss, _rrf, s4src = extra
@@ -171,7 +179,7 @@ def recall(query, d=0.3, k=8, lam=None, lam_a=None, p_silent=None,
               used[2] if len(used) > 2 else used[0], sd[3]]
 
     seq = wk.walk(st.adj, sd, d, prefer=sd[1], qsim=qsim, lam=lam,
-                  act=st.act, lam_act=lam_a) or sd
+                  act=st.act, lam_act=lam_a, lam_w=lam_w) or sd
 
     items, seen, tot = [], set(), 0.0
     for i in seq:
@@ -208,7 +216,7 @@ def recall(query, d=0.3, k=8, lam=None, lam_a=None, p_silent=None,
         st.wg.save()
         st.act = np.array([st.wg.activity(i) for i in range(st.n)], np.float64)
         gj = os.path.join(out, "graph.json")
-        _ST["key"] = (out, os.path.getmtime(gj))
+        _ST["key"] = (out, os.path.getmtime(gj), cut_alpha)
         res["commit"] = {"edges": hit, "clock_before": before,
                          "clock_after": int(st.wg.clock)}
     return res
@@ -219,7 +227,7 @@ def main():
     ap.add_argument("query")
     ap.add_argument("--d", type=float, default=0.4, help="发散度 0~1")
     ap.add_argument("--k", type=int, default=8, help="最多展示几个节点")
-    ap.add_argument("--seed", default="", help="随机种子，默认用查询文本 hash")
+    ap.add_argument("--seed", default="", help="随机种子，留空则用系统熵（每次不同）")
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--sweep", action="store_true", help="扫 d=0..1 看路径长度")
     ap.add_argument("--rnd", type=int, default=1,
@@ -232,9 +240,13 @@ def main():
                     help="s4 从沉默池抽的概率（0=关掉这条缝）")
     ap.add_argument("--lam-a", type=float, default=wk.LAM_A,
                     help="活性惩罚权重，0 = 关掉（凉掉的节点不再变贵）")
+    ap.add_argument("--lam-w", type=float, default=wk.LAM_W,
+                    help="边强度惩罚权重（w_eff*deg 相对均匀份额），0 = 关掉")
+    ap.add_argument("--cut-alpha", type=float, default=CUT_ALPHA,
+                    help="读时剪枝：w_eff < alpha/deg 的边不进 adj，0 = 不剪")
     a = ap.parse_args()
 
-    st = Store(a.out)
+    st = Store(a.out, a.cut_alpha)
     if st.n == 0:
         print("这张图还是空的。先用 memgraph.py append 把事件加进来。")
         return
@@ -244,7 +256,7 @@ def main():
     emb = mg.Embedder(threads=4)
     qv = mg.encode_query(emb, [a.query])[0]
 
-    rng = np.random.default_rng(int(hashlib.md5(a.seed.encode() or a.query.encode()).hexdigest()[:8], 16))
+    rng = np.random.default_rng(int(hashlib.md5(a.seed.encode()).hexdigest()[:8], 16) if a.seed else None)
     tag = ["s1 kw", "s2 sem", "s3 rrf", "s4 rnd"]
     qsim = st.sem_score(qv)
     sd, (sk, ss, rrf, s4src) = st.seeds(a.query, qv, words, rng, p_silent=a.p_silent)
@@ -294,12 +306,12 @@ def main():
         for dd in (0.0, 0.2, 0.4, 0.6, 0.8, 1.0):
             t0 = time.time()
             sq = wk.walk(st.adj, sd, dd, prefer=sd[1], qsim=qsim, lam=a.lam,
-                        act=st.act, lam_act=a.lam_a) or sd
+                        act=st.act, lam_act=a.lam_a, lam_w=a.lam_w) or sd
             print("%.1f   %3d    %.1f" % (dd, len(sq), (time.time() - t0) * 1000))
         print("")
 
     seq = wk.walk(st.adj, sd, a.d, prefer=sd[1], qsim=qsim, lam=a.lam,
-                  act=st.act, lam_act=a.lam_a) or sd
+                  act=st.act, lam_act=a.lam_a, lam_w=a.lam_w) or sd
 
     print("d = %.2f   路径 %d 节点" % (a.d, len(seq)))
     print("")

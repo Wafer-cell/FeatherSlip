@@ -134,7 +134,7 @@ def cmd_sample(a):
     nodes = load_nodes(a.store)
     n = min(a.n, len(nodes))
     batch = nodes[:n]
-    out = score_batch(client, model, batch)
+    out = score_batch(client, model, batch) or []
     for nd, v in zip(batch, out):
         say("%s  %-40s  %s   (%s)" % (
             nd["date"], nd["title"][:38],

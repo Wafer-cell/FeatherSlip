@@ -17,12 +17,14 @@ MAX_TOKENS = 512
 BATCH = 16
 KW_TOPK = 16
 KW_POS = ("n", "nr", "ns", "nt", "nz", "vn", "v", "an", "i", "l", "eng")
+KW_STOP = frozenset({"ta"})
 
 DEF_OUT = "./memgraph/main"
 
 _ASCII_UP = re.compile(r"[A-Z]")
 
 _BPRINT = print
+_KW_QUIET = False
 _LOCAL = threading.local()
 
 
@@ -89,10 +91,12 @@ def kw_extract(text: str) -> list:
     import logging as _lg
     import jieba
     import jieba.analyse
-    if not getattr(kw_extract, "_quiet", False):
+    global _KW_QUIET
+    if not _KW_QUIET:
         jieba.setLogLevel(_lg.ERROR)
-        kw_extract._quiet = True
-    return list(jieba.analyse.extract_tags(text, topK=KW_TOPK, allowPOS=KW_POS))
+        _KW_QUIET = True
+    tags = jieba.analyse.extract_tags(text, topK=KW_TOPK + len(KW_STOP), allowPOS=KW_POS)
+    return [w for w in tags if w.lower() not in KW_STOP][:KW_TOPK]
 
 
 
@@ -337,7 +341,7 @@ def _components(A: np.ndarray):
             for v in np.nonzero(A[u])[0]:
                 if not seen[v]:
                     seen[v] = True
-                    stack.append(v)
+                    stack.append(int(v))
         sizes.append(cnt)
     sizes.sort(reverse=True)
     return len(sizes), sizes
@@ -397,7 +401,7 @@ def cmd_edges(args):
 
     def _w(sim, i, j):
         w = W_SIM * float(sim) + (1.0 - W_SIM) * inv_n[i]
-        return round(min(W_CAP, max(w, W_FLOOR)), 5)
+        return round(float(min(W_CAP, max(w, W_FLOOR))), 5)
 
     edges = []
     for i in range(n):

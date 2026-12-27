@@ -616,8 +616,8 @@ def recall_graph_process(collect,messages:list):
         content = "recall_graph: query 为空，没有查询内容"
     else:
         try:
-            import v2recall
-            res = v2recall.recall(query, d=d, k=k, commit=commit, out=_graph_dir())
+            import DMN_DLPFC
+            res = DMN_DLPFC.recall(query, d=d, k=k, commit=commit, out=_graph_dir())
             if res.get("empty"):
                 raise _EmptyGraph()
             lines = ["图式回忆: 「%s」 路径 %d 节点, 返回 %d 条, 平均相关度 %.2f"
@@ -1585,6 +1585,8 @@ def chat_mode_enter(arg:str = "") -> str:
     if err:
         return err
     ua = _CHAT_USER_ADAPTER
+    if ua is None:
+        return "聊天室身份未就绪"
     ua.drain(1000)               # 丢掉进聊天模式之前攒下的旧消息, 免得一进来刷屏
     _CHAT_STOP.clear()
     utils.in_chat_mode.set()
