@@ -55,6 +55,21 @@ def _setup_logging():
     root.setLevel(logging.INFO)
 
 worker = flask.Flask(__name__)
+
+_LOCAL_HOSTS = ("127.0.0.1:10721", "localhost:10721")
+
+
+@worker.before_request
+def _guard_local():
+    host = (flask.request.host or "").lower()
+    if host not in _LOCAL_HOSTS:
+        return flask.jsonify({"ok": False, "returncode": -1, "stdout": "", "stderr": f"forbidden host: {host}"}), 403
+    if flask.request.headers.get("Origin") or flask.request.headers.get("Referer"):
+        return flask.jsonify({"ok": False, "returncode": -1, "stdout": "", "stderr": "cross-site request rejected"}), 403
+    site = flask.request.headers.get("Sec-Fetch-Site")
+    if site and site.lower() not in ("same-origin", "none"):
+        return flask.jsonify({"ok": False, "returncode": -1, "stdout": "", "stderr": f"cross-site request rejected: {site}"}), 403
+    return None
 TOKEN_QUERY = 0x0008
 TokenIntegrityLevel = 25
 ERROR_INSUFFICIENT_BUFFER = 122
@@ -188,7 +203,7 @@ def _reply(code: int, out: str, err: str):
     })
 
 
-@worker.route("/run", methods=["GET", "POST"])
+@worker.route("/run", methods=["POST"])
 def run():
     if flask.request.method == "POST":
         payload = flask.request.get_json(silent=True) or {}
