@@ -69,9 +69,25 @@
   .card p { margin: 0; color: var(--muted); font-size: 14px; }
   footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
   a { color: var(--accent); }
+
+  .sprite {
+    position: fixed; right: 12px; bottom: 0;
+    height: min(46vh, 420px); width: auto; z-index: 0;
+    pointer-events: none; user-select: none;
+    opacity: .95;
+    filter: drop-shadow(0 0 18px rgba(0,0,0,.55));
+    animation: bob 6s ease-in-out infinite alternate;
+  }
+  @keyframes bob { from { transform: translateY(0); } to { transform: translateY(-8px); } }
+  @media (max-width: 1240px) { .sprite { height: min(30vh, 260px); right: 8px; } }
+  @media (max-width: 1120px) { .sprite { display: none; } }
+  .wrap { position: relative; z-index: 1; }
 </style>
 </head>
 <body>
+
+<img class="sprite" src="./sprite.png" alt="FeatherSlip 看板娘" aria-hidden="true">
+
 <div class="wrap">
 
 <header>
