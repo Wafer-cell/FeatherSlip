@@ -1656,8 +1656,9 @@ def _graph_dir() -> str:
 
 def _refill_worker():
     out = _graph_dir()
+    import emotion, memgraph
+    memgraph.set_sink(lambda s: root.info("[refill] " + str(s)))
     try:
-        import emotion, memgraph
         if not os.path.exists(os.path.join(out, "graph.json")):
             toaster.toast("这张图还不存在, 先聊几句让它归档一次", "修补跳过")
             return
@@ -1674,6 +1675,8 @@ def _refill_worker():
     except Exception as e:
         root.exception(f"[refill] 失败: {e}")
         toaster.toast(f"{type(e).__name__}: {e}", "修补失败")
+    finally:
+        memgraph.set_sink(None)
 
 def fetch_model():
     url = "https://hf-mirror.com/Xenova/bge-small-zh-v1.5/resolve/main/"
