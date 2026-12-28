@@ -266,7 +266,7 @@
 
 ---
 ### 外部链接
- - [蓝奏云镜像链接(默认指向最新版一键包)](https://swap.lanzoue.com/i6G4F4iq3x0f)
+ - [蓝奏云镜像链接(目前指向第一个exe一键包，不建议使用)](https://swap.lanzoue.com/i6G4F4iq3x0f)
  - 提取码: grfu
  - 大概没了
 ---
