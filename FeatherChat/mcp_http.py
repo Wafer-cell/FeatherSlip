@@ -76,6 +76,16 @@ def bye():
     return Response(status_code=200)
 
 
+def server_upline():
+    import threading
+    import uvicorn
+    core._register()
+    srv = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT,
+                                        log_level="warning", timeout_graceful_shutdown=3))
+    threading.Thread(target=srv.run, daemon=True, name="mcp-http").start()
+    return srv
+
+
 def main():
     core._register()
     import uvicorn

@@ -16,3 +16,5 @@ optional:
   interface: "cli"
   # 文件围栏(利多卡因): true 时 read_file / write_file / ptc 里的 open(字面量路径) 只能碰 fence.txt 里放行的路径
   fence: false
+  # MCP HTTP 服务器(FeatherChat/mcp_http.py): true 时随 FS 启动, 监听 127.0.0.1:8001
+  mcp_http: false

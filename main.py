@@ -1682,11 +1682,15 @@ def _fence_obj():
     return _FENCE[0]
 
 
-def _fence_on() -> bool:
-    v = con_optional.get("fence", False)
+def _opt_flag(name: str, default: bool = False) -> bool:
+    v = con_optional.get(name, default)
     if isinstance(v, bool):
         return v
     return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _fence_on() -> bool:
+    return _opt_flag("fence")
 
 
 def _fence_deny(path: str) -> str:
@@ -2132,6 +2136,13 @@ def main():
         root.info("FeatherChat服务器已确认上线") 
     else:
         root.error("FeatherChat服务器未上线, Chat模式将不可用")
+    if _opt_flag("mcp_http"):
+        try:
+            from FeatherChat import mcp_http
+            mcp_http.server_upline()
+            root.info(f"MCP HTTP 服务器已上线 http://{mcp_http.HOST}:{mcp_http.PORT}/mcp")
+        except Exception as e:
+            root.exception(f"MCP HTTP 服务器启动失败: {type(e).__name__}: {e}")
     if utils.head_mode.is_set():
         if active_send.start_chatroom_watcher() is None:
             root.error("head模式: FeatherChat watcher 未启动, 本次不会有任何输入")
