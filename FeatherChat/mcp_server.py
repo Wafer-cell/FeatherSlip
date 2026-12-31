@@ -6,7 +6,7 @@ import uuid
 import requests
 
 BASE = os.environ.get("FC_BASE", "http://127.0.0.1:8000").rstrip("/")
-ID = os.environ.get("FC_ID", "astra")
+ID = os.environ.get("FC_ID", "mcp")
 NAME = os.environ.get("FC_NAME", ID)
 VERSION = "0.1.0"
 TIMEOUT = 5
