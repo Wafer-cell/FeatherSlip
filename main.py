@@ -1502,6 +1502,17 @@ def dispatcher(collect:dict,messages:list,pos_data:tuple = ((0,0),[])):
 
     return messages,pos_data
 
+def _defer_non_tool(messages:list, start:int, deferred:list):
+    kept = []
+    for m in messages[start:]:
+        if m.get("role") == "tool":
+            kept.append(m)
+        else:
+            deferred.append(m)
+    del messages[start:]
+    messages.extend(kept)
+
+
 COMMAND_HELP = (
     ("/help", "列出所有命令"),
     ("/chat", "进入聊天模式: /chat [uid] [昵称], 首次会走注册UI; 输入行直接发到 FeatherChat"),
@@ -2225,16 +2236,19 @@ def main():
                 root.debug(f"full messages: {str(messages)}")
 
             result = False
+            deferred = []
             for idx, collect in enumerate(pending):
                 root.debug(f"collect: {collect}")
                 if idx > 0:
                     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "因串行执行限制, 本次未执行(一轮只允许一个工具调用), 需要请在下一轮单独调用"})
                     continue
                 if utils.pause.is_set():
-                    messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"工具执行异常: 用户终止后端运行"})
-                    messages.append({"role":"user","content":"[Notification]: 用户已请求停止tool calling循环, 请立即终止当前工作"})
+                    for rest in pending[idx:]:
+                        messages.append({"role": "tool", "tool_call_id": rest["id"], "content": "工具执行异常: 用户终止后端运行"})
+                    deferred.append({"role": "user", "content": "[Notification]: 用户已请求停止tool calling循环, 请立即终止当前工作"})
                     utils.pause.clear()
                     break
+                start = len(messages)
                 try:
                     renderer.tool_begin(collect["name"] or "tool")
                     toaster.template("tool_call",collect["name"])
@@ -2249,6 +2263,10 @@ def main():
                     renderer.tool_end(True)
                     root.exception(f"调度 {collect['name']} 失败: {e}")
                     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": f"工具执行异常: {e}"})
+                finally:
+                    _defer_non_tool(messages, start, deferred)
+            if deferred:
+                messages.extend(deferred)
 
             if result or not pending:
                 utils.backend_ready.set()
