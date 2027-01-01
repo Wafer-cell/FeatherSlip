@@ -140,6 +140,40 @@ if not os.path.isfile(_PORTABLE_PY):
                 root.error(f"释放后仍找不到 {_PORTABLE_PY}")
 
 _ENGRAM_TODAY = datetime.date.today().isoformat()
+ENGRAM_TTL_DAYS = 30
+ENGRAM_ASK_RATIO = 0.5
+
+
+def _engram_age_days(v: dict):
+    ref = v.get("last_confirmed") or v.get("since")
+    try:
+        return (datetime.date.today() - datetime.date.fromisoformat(str(ref))).days
+    except (TypeError, ValueError):
+        return None
+
+
+def _engram_decay(d: dict) -> int:
+    n = 0
+    for v in d.values():
+        if not isinstance(v, dict) or v.get("kind") != "prefer":
+            continue
+        age = _engram_age_days(v)
+        if age is None or age > ENGRAM_TTL_DAYS:
+            v["suspect"] = True
+            n += 1
+        else:
+            v.pop("suspect", None)
+    return n
+
+
+def _engram_ask_hint(d: dict) -> str:
+    pref = [v for v in d.values() if isinstance(v, dict) and v.get("kind") == "prefer"]
+    susp = [v for v in pref if v.get("suspect")]
+    if pref and len(susp) / len(pref) >= ENGRAM_ASK_RATIO:
+        return (f" | 【印迹复查】{len(susp)}/{len(pref)} 条 prefer 超过 {ENGRAM_TTL_DAYS} 天未确认。"
+                "找空问用户: 报原话和日期, 默认降级; 他说要留就调 recognize(mode=confirm)。")
+    return ""
+
 
 def _engram_render(d: dict) -> str:
     out = []
@@ -149,7 +183,9 @@ def _engram_render(d: dict) -> str:
         tag = "（久未引用，待确认）" if v.get("suspect") else ""
         out.append(f"{k}{tag} : {v.get('text', '')} | ")
     return "".join(out)
-engram = _engram_render(file)
+
+_engram_decay(file)
+engram = _engram_render(file) + _engram_ask_hint(file)
 
 messages = [{"role": "system", "content": system_prompt + (f"特别的记忆: {engram}" if utils.ablation_enabled("engram") else "")}]
 pos_data = ((0, 0), [])
@@ -575,25 +611,38 @@ def handle_important(collect,messages:list):
         messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "消融模式: 印迹已关闭"})
         return messages
     param = json.loads(collect["params"])
-    value = param["value"]
     key = param["key"]
     mode = param["mode"]
     content = ""
     with open(ENGRAM_PATH,"r",encoding="utf-8") as f:
         file = json.load(f)
     if mode == "write":
+        value = param.get("value") or ""
+        if not value:
+            content = f"键: {key} 未写入: value 为空"
+        else:
+            old = file.get(key)
+            kind = param.get("kind") or (old.get("kind", "remind") if isinstance(old, dict) else "remind")
+            if kind not in ("remind", "prefer"):
+                kind = "remind"
+            since = old.get("since", _ENGRAM_TODAY) if isinstance(old, dict) else _ENGRAM_TODAY
+            lc = old.get("last_confirmed") if isinstance(old, dict) else None
+            file[key] = {"text": value, "kind": kind, "since": since, "last_used": None, "last_confirmed": lc}
+            content = f"键: {key} 已创建({kind})"
+    elif mode == "confirm":
         old = file.get(key)
-        kind = param.get("kind") or (old.get("kind", "remind") if isinstance(old, dict) else "remind")
-        if kind not in ("remind", "prefer"):
-            kind = "remind"
-        since = old.get("since", _ENGRAM_TODAY) if isinstance(old, dict) else _ENGRAM_TODAY
-        file[key] = {"text": value, "kind": kind, "since": since, "last_used": _ENGRAM_TODAY}
-        content = f"键: {key} 已创建({kind})"
+        if isinstance(old, dict):
+            old["last_confirmed"] = _ENGRAM_TODAY
+            old.pop("suspect", None)
+            content = f"键: {key} 已确认({_ENGRAM_TODAY})"
+        else:
+            content = f"键: {key} 不存在, 无法确认"
     else:
         if file.pop(key,"nope") != "nope":
             content = f"键: {key} 已删除"
         else:
             content = f"键: {key} 删除失败, 字典内疑似该键已被删除"
+    _engram_decay(file)
     with open(ENGRAM_PATH,"w",encoding="utf-8") as f:
         json.dump(file,f,ensure_ascii=False)    
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})

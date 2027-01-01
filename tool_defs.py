@@ -397,12 +397,12 @@ TOOLS = [
                     },
                     "value":{
                         "type":"string",
-                        "description":"要记住项目的具体内容"
+                        "description":"要记住项目的具体内容(write 时必填)"
                     },
                     "mode":{
                         "type":"string",
-                        "description":"操作模式(write一个已存在的数据条目会覆盖其内容)",
-                        "enum":["write","delete"]
+                        "description":"操作模式: write=写入/覆盖; delete=删除; confirm=用户确认这条仍要保留(记 last_confirmed 并清掉待确认标记)",
+                        "enum":["write","delete","confirm"]
                     },
                     "kind":{
                         "type":"string",
@@ -410,7 +410,7 @@ TOOLS = [
                         "enum":["remind","prefer"]
                     }
                 },
-                "required":["key","value","mode"]
+                "required":["key","mode"]
             }
         }
     },
