@@ -406,8 +406,13 @@ TOOLS = [
                     },
                     "kind":{
                         "type":"string",
-                        "description":"条目类型: remind=提醒/约束(踩过坑的规矩, 永不衰减); prefer=偏好(久未引用会被降级为待确认)。不填默认 remind",
-                        "enum":["remind","prefer"]
+                        "description":"条目类型: remind=提醒/约束(踩过坑的规矩, 永不衰减); prefer=偏好(久未引用会被降级为待确认); watch=待观察(候选偏好, 未确认, 14 天不确认就过期)。不填默认 remind",
+                        "enum":["remind","prefer","watch"]
+                    },
+                    "src":{
+                        "type":"string",
+                        "description":"这条是谁定的: user=用户提的/确认过的; self=我自己的判断(会在注入时标「我自己的」)。不填不标",
+                        "enum":["user","self"]
                     }
                 },
                 "required":["key","mode"]

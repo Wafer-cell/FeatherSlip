@@ -142,6 +142,9 @@ if not os.path.isfile(_PORTABLE_PY):
 _ENGRAM_TODAY = datetime.date.today().isoformat()
 ENGRAM_TTL_DAYS = 30
 ENGRAM_ASK_RATIO = 0.5
+ENGRAM_WATCH_TTL_DAYS = 14
+ENGRAM_ASK_DELAY = 10.0
+_ENGRAM_REVIEW = {"prompt": ""}
 
 
 def _engram_age_days(v: dict):
@@ -154,20 +157,27 @@ def _engram_age_days(v: dict):
 
 def _engram_decay(d: dict) -> int:
     n = 0
-    for v in d.values():
-        if not isinstance(v, dict) or v.get("kind") != "prefer":
+    for k, v in d.items():
+        if k.startswith("__") or not isinstance(v, dict):
+            continue
+        kind = v.get("kind")
+        if kind not in ("prefer", "watch"):
             continue
         age = _engram_age_days(v)
-        if age is None or age > ENGRAM_TTL_DAYS:
+        ttl = ENGRAM_WATCH_TTL_DAYS if kind == "watch" else ENGRAM_TTL_DAYS
+        if age is None or age > ttl:
             v["suspect"] = True
+            if age is not None and age > ttl * 2:
+                v["stale"] = True
             n += 1
         else:
             v.pop("suspect", None)
+            v.pop("stale", None)
     return n
 
 
 def _engram_ask_hint(d: dict) -> str:
-    pref = [v for v in d.values() if isinstance(v, dict) and v.get("kind") == "prefer"]
+    pref = [v for k, v in d.items() if not k.startswith("__") and isinstance(v, dict) and v.get("kind") == "prefer"]
     susp = [v for v in pref if v.get("suspect")]
     if pref and len(susp) / len(pref) >= ENGRAM_ASK_RATIO:
         return (f" | 【印迹复查】{len(susp)}/{len(pref)} 条 prefer 超过 {ENGRAM_TTL_DAYS} 天未确认。"
@@ -177,12 +187,94 @@ def _engram_ask_hint(d: dict) -> str:
 
 def _engram_render(d: dict) -> str:
     out = []
+    watch = []
     for k, v in d.items():
+        if k.startswith("__"):
+            continue
         if isinstance(v, str):
             v = {"text": v, "kind": "remind", "since": _ENGRAM_TODAY, "last_used": None}
-        tag = "（久未引用，待确认）" if v.get("suspect") else ""
+        if v.get("kind") == "watch":
+            watch.append((k, v))
+            continue
+        tag = "（我自己的）" if v.get("src") == "self" else ""
+        if v.get("stale"):
+            out.append(f"{k}{tag}（已淡出，仅留标题） | ")
+            continue
+        if v.get("suspect"):
+            tag += "（久未引用，待确认）"
+        out.append(f"{k}{tag} : {v.get('text', '')} | ")
+    for k, v in watch:
+        tag = "（待观察）"
+        if v.get("stale"):
+            out.append(f"{k}{tag}（已淡出，仅留标题） | ")
+            continue
+        if v.get("suspect"):
+            tag = "（待观察，已过期）"
         out.append(f"{k}{tag} : {v.get('text', '')} | ")
     return "".join(out)
+
+
+def _engram_dump(d: dict):
+    with open(ENGRAM_PATH, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+
+
+def _engram_review_text(d: dict) -> str:
+    lines = []
+    for k, v in d.items():
+        if k.startswith("__") or not isinstance(v, dict):
+            continue
+        if v.get("kind") not in ("prefer", "watch") or not v.get("suspect"):
+            continue
+        ref = v.get("last_confirmed") or v.get("since") or "无日期"
+        text = v.get("text") or ""
+        body = "（已淡出，正文省略）" if v.get("stale") else "「" + text[:120] + ("…" if len(text) > 120 else "") + "」"
+        lines.append(f"[{len(lines) + 1}] {k}（{v.get('kind')}, 最后确认 {ref}）{body}")
+    if not lines:
+        return ""
+    return ("[印迹复查] 以下印迹条目久未确认（超过 " + f"{ENGRAM_TTL_DAYS} 天）:\n" + "\n".join(lines) +
+            "\n先自己看哪条还作数, 拿不准的报原话和日期问用户, 默认降级; 他说要留就调 recognize(key=…, mode=confirm)。")
+
+
+def _engram_schedule_review():
+    if not utils.ablation_enabled("engram"):
+        return
+    if utils.data_manager.get_int_type() not in ("", "timeout"):
+        return
+    try:
+        with open(ENGRAM_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return
+    prompt = _engram_review_text(d)
+    if not prompt:
+        return
+    meta = d.get("__meta__")
+    if not isinstance(meta, dict):
+        meta = {}
+    month = datetime.date.today().strftime("%Y-%m")
+    if meta.get("last_ask") == _ENGRAM_TODAY:
+        return
+    if not _engram_ask_hint(d) and meta.get("last_review") == month:
+        return
+    _ENGRAM_REVIEW["prompt"] = prompt
+    utils.data_manager.update_timeout(ENGRAM_ASK_DELAY)
+    utils.data_manager.set_int_type("timeout")
+
+
+def _engram_mark_review():
+    try:
+        with open(ENGRAM_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return
+    meta = d.get("__meta__")
+    if not isinstance(meta, dict):
+        meta = {}
+    meta["last_ask"] = _ENGRAM_TODAY
+    meta["last_review"] = datetime.date.today().strftime("%Y-%m")
+    d["__meta__"] = meta
+    _engram_dump(d)
 
 _engram_decay(file)
 engram = _engram_render(file) + _engram_ask_hint(file)
@@ -623,18 +715,28 @@ def handle_important(collect,messages:list):
         else:
             old = file.get(key)
             kind = param.get("kind") or (old.get("kind", "remind") if isinstance(old, dict) else "remind")
-            if kind not in ("remind", "prefer"):
+            if kind not in ("remind", "prefer", "watch"):
                 kind = "remind"
             since = old.get("since", _ENGRAM_TODAY) if isinstance(old, dict) else _ENGRAM_TODAY
             lc = old.get("last_confirmed") if isinstance(old, dict) else None
+            src = param.get("src") or (old.get("src") if isinstance(old, dict) else None)
+            if src not in ("user", "self"):
+                src = None
             file[key] = {"text": value, "kind": kind, "since": since, "last_used": None, "last_confirmed": lc}
+            if src:
+                file[key]["src"] = src
             content = f"键: {key} 已创建({kind})"
     elif mode == "confirm":
         old = file.get(key)
         if isinstance(old, dict):
             old["last_confirmed"] = _ENGRAM_TODAY
             old.pop("suspect", None)
-            content = f"键: {key} 已确认({_ENGRAM_TODAY})"
+            old.pop("stale", None)
+            if old.get("kind") == "watch":
+                old["kind"] = "prefer"
+                content = f"键: {key} 已确认, 待观察升为 prefer({_ENGRAM_TODAY})"
+            else:
+                content = f"键: {key} 已确认({_ENGRAM_TODAY})"
         else:
             content = f"键: {key} 不存在, 无法确认"
     else:
@@ -2253,6 +2355,7 @@ def main():
     bpp.start()
     active_invoke = threading.Thread(target=active_send.main,daemon=True)
     active_invoke.start()
+    _engram_schedule_review()
     utils.backend_ready.set()
     toaster.template("startup")
     try:
@@ -2295,6 +2398,11 @@ def main():
                         _blines.append("[FeatherChat 群发] {}: {}".format(_bm.get("sender", "?"), _bbody))
                     messages.append({"role": "user", "content": "\n".join(_blines)})
                 messages.append(user_decorator({"role": "user", "content": dat}))
+                if utils.input_source == "active_send" and _ENGRAM_REVIEW["prompt"]:
+                    messages.append({"role": "user", "content": _ENGRAM_REVIEW["prompt"]})
+                    _ENGRAM_REVIEW["prompt"] = ""
+                    _engram_mark_review()
+                    root.info("印迹复查提示已注入")
                 if utils.input_source == "user" and utils.ablation_enabled("timeline") and utils.ablation_enabled("graph"):
                     try:
                         judge.maybe_spawn(c, con_core["model"], dat, messages, _graph_dir(), root)
