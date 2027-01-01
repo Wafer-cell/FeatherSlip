@@ -90,6 +90,8 @@
 
 > 实验用的开关是 `FeatherSlip_Ablation.txt`(自用, 不进发布包): 放一个文本文件在 exe / main.py 旁边, 用 `timeline=off` / `graph=off` / `notebook=off` / `engram=off` / `alter=off` / `cutoff=YYYY-MM-DD` 控制; 数据会自动拷到 `ablation_work/` 里跑, 不碰本体。
 
+> p.s. 这个section是 `华夫雨` 写的
+
 ---
 
 ### 关于`FeatherSlip`的通用性说明
