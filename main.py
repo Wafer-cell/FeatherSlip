@@ -1287,7 +1287,6 @@ def process():
         collectors = {}
         order = []
         temp = ""
-        reasoning = ""
         thinking = False
         renderer.reset(keep_state=True)
         failed = None
@@ -1297,9 +1296,8 @@ def process():
                 break
             renderer.buf(result)
             renderer.print() 
-            if result[0]:
+            if not thinking and result[0] != "":
                 thinking = True
-                reasoning += result[0]
             if result[1] != "":
                 temp += result[1]
             if result[2]:
@@ -1336,17 +1334,14 @@ def process():
         if result_list:
             result_list[0]["assist"] = temp
         elif temp:
-            assistant_msg = {"role": "assistant", "content": temp}
-            if reasoning:
-                assistant_msg["reasoning_content"] = reasoning
-            messages.append(assistant_msg)
+            messages.append({"role": "assistant", "content": temp})
         root.debug(result_list)
         if result_list:
-            messages.append(generate_assistant_round(result_list, reasoning))
+            messages.append(generate_assistant_round(result_list))
         root.info(f"后端轮次: 工具 {len(result_list)} 个, 耗时 {time.perf_counter() - t_round:.1f}s, 上下文 {len(messages)} 条")
         utils.output_pipe.put(result_list)
 
-def generate_assistant_round(collects:list, reasoning:str=""):
+def generate_assistant_round(collects:list):
     """
     把一轮里的所有 tool_call 合成一条 assistant 消息。
     """
@@ -1354,8 +1349,6 @@ def generate_assistant_round(collects:list, reasoning:str=""):
         "role": "assistant",
         "content": collects[0]["assist"] or None,
     }
-    if reasoning:
-        assistant_msg["reasoning_content"] = reasoning
     calls = []
     for c in collects:
         if not c["name"]:
