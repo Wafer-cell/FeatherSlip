@@ -89,6 +89,10 @@ class Renderer:
     CONTENT = "content"
     CLOSED = "closed"
 
+    CHUNK_PIECE = 16
+    CHUNK_DELAY = 0.02
+    CHUNK_WAIT_MAX = 1.5
+
     def __init__(self):
         cols, self.height = shutil.get_terminal_size()
         self.CON_LINE_LEN = cols
@@ -259,6 +263,22 @@ class Renderer:
             self._cur = ""
             self._cur_w = 0
 
+    def _paced_feed(self, text):
+        n = len(text)
+        if n <= self.CHUNK_PIECE:
+            self._feed(text)
+            if self._cur:
+                self._redraw()
+            return
+        pieces = min((n + self.CHUNK_PIECE - 1) // self.CHUNK_PIECE,
+                     max(1, int(self.CHUNK_WAIT_MAX / self.CHUNK_DELAY)))
+        size = (n + pieces - 1) // pieces
+        for i in range(0, n, size):
+            self._feed(text[i:i + size])
+            if self._cur:
+                self._redraw()
+            time.sleep(self.CHUNK_DELAY)
+
     def buf(self, chunk):
         self.thinking_buf.append(chunk[0])
         self.content_buf.append(chunk[1])
@@ -293,9 +313,7 @@ class Renderer:
             new = "".join(self.thinking_buf)
             self.thinking_buf.clear()
             if new:
-                self._feed(new)
-                if self._cur:
-                    self._redraw()
+                self._paced_feed(new)
             if any(self.content_buf):
                 if self._cur:
                     self._commit()
@@ -306,9 +324,7 @@ class Renderer:
             new = "".join(self.content_buf)
             self.content_buf.clear()
             if new:
-                self._feed(new)
-                if self._cur:
-                    self._redraw()
+                self._paced_feed(new)
 
     def flush(self, sealed=True):
         """流结束：收尾当前行；sealed=False 时保留底边，等下一轮接着写"""
