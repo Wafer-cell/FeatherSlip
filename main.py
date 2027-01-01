@@ -139,7 +139,17 @@ if not os.path.isfile(_PORTABLE_PY):
             else:
                 root.error(f"释放后仍找不到 {_PORTABLE_PY}")
 
-engram = str(file)
+_ENGRAM_TODAY = datetime.date.today().isoformat()
+
+def _engram_render(d: dict) -> str:
+    out = []
+    for k, v in d.items():
+        if isinstance(v, str):
+            v = {"text": v, "kind": "constraint", "since": _ENGRAM_TODAY, "last_used": None}
+        tag = "（久未引用，待确认）" if v.get("suspect") else ""
+        out.append(f"{k}{tag} : {v.get('text', '')} | ")
+    return "".join(out)
+engram = _engram_render(file)
 
 messages = [{"role": "system", "content": system_prompt + (f"特别的记忆: {engram}" if utils.ablation_enabled("engram") else "")}]
 pos_data = ((0, 0), [])
@@ -572,7 +582,10 @@ def handle_important(collect,messages:list):
     with open(ENGRAM_PATH,"r",encoding="utf-8") as f:
         file = json.load(f)
     if mode == "write":
-        file[key] = value
+        old = file.get(key)
+        kind = old.get("kind", "constraint") if isinstance(old, dict) else "constraint"
+        since = old.get("since", _ENGRAM_TODAY) if isinstance(old, dict) else _ENGRAM_TODAY
+        file[key] = {"text": value, "kind": kind, "since": since, "last_used": _ENGRAM_TODAY}
         content = f"键: {key} 已创建"
     else:
         if file.pop(key,"nope") != "nope":
