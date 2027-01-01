@@ -192,7 +192,7 @@ def _engram_render(d: dict) -> str:
         if k.startswith("__"):
             continue
         if isinstance(v, str):
-            v = {"text": v, "kind": "remind", "since": _ENGRAM_TODAY, "last_used": None}
+            v = {"text": v, "kind": "remind", "since": _ENGRAM_TODAY}
         if v.get("kind") == "watch":
             watch.append((k, v))
             continue
@@ -722,7 +722,7 @@ def handle_important(collect,messages:list):
             src = param.get("src") or (old.get("src") if isinstance(old, dict) else None)
             if src not in ("user", "self"):
                 src = None
-            file[key] = {"text": value, "kind": kind, "since": since, "last_used": None, "last_confirmed": lc}
+            file[key] = {"text": value, "kind": kind, "since": since, "last_confirmed": lc}
             if src:
                 file[key]["src"] = src
             content = f"键: {key} 已创建({kind})"
