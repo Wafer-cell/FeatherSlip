@@ -1287,6 +1287,7 @@ def process():
         collectors = {}
         order = []
         temp = ""
+        reasoning = ""
         thinking = False
         renderer.reset(keep_state=True)
         failed = None
@@ -1296,21 +1297,25 @@ def process():
                 break
             renderer.buf(result)
             renderer.print() 
-            if not thinking and result[0] != "":
+            if result[0]:
                 thinking = True
+                reasoning += result[0]
             if result[1] != "":
                 temp += result[1]
             if result[2]:
                 for tc in result[2]:
                     idx = tc.index if tc.index is not None else 0
                     if idx not in collectors:
-                        collectors[idx] = {"name": "", "id": "", "params": "", "index": idx, "assist": ""}
+                        collectors[idx] = {"name": "", "id": "", "params": "", "index": idx, "assist": "", "extra": None}
                         order.append(idx)
                     c = collectors[idx]
                     if tc.function and tc.function.name:
                         c["name"] = tc.function.name
                     if tc.id:
                         c["id"] = tc.id
+                    extra = getattr(tc, "extra_content", None)
+                    if extra:
+                        c["extra"] = extra
                     if tc.function and tc.function.arguments:
                         c["params"] += tc.function.arguments
                     if c["assist"] == "":
@@ -1331,14 +1336,17 @@ def process():
         if result_list:
             result_list[0]["assist"] = temp
         elif temp:
-            messages.append({"role": "assistant", "content": temp})
+            assistant_msg = {"role": "assistant", "content": temp}
+            if reasoning:
+                assistant_msg["reasoning_content"] = reasoning
+            messages.append(assistant_msg)
         root.debug(result_list)
         if result_list:
-            messages.append(generate_assistant_round(result_list))
+            messages.append(generate_assistant_round(result_list, reasoning))
         root.info(f"后端轮次: 工具 {len(result_list)} 个, 耗时 {time.perf_counter() - t_round:.1f}s, 上下文 {len(messages)} 条")
         utils.output_pipe.put(result_list)
 
-def generate_assistant_round(collects:list):
+def generate_assistant_round(collects:list, reasoning:str=""):
     """
     把一轮里的所有 tool_call 合成一条 assistant 消息。
     """
@@ -1346,18 +1354,23 @@ def generate_assistant_round(collects:list):
         "role": "assistant",
         "content": collects[0]["assist"] or None,
     }
+    if reasoning:
+        assistant_msg["reasoning_content"] = reasoning
     calls = []
     for c in collects:
         if not c["name"]:
             continue
-        calls.append({
+        call = {
             "id": c["id"],
             "type": "function",
             "function": {
                 "name": c["name"],
                 "arguments": c["params"]
             }
-        })
+        }
+        if c["extra"]:
+            call["extra_content"] = c["extra"]
+        calls.append(call)
     if calls:
         assistant_msg["tool_calls"] = calls
     return assistant_msg
