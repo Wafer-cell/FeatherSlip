@@ -11,6 +11,7 @@ import msvcrt
 import pathlib
 import json
 import os
+import shutil
 
 class data:
     def __init__(self):
@@ -111,6 +112,90 @@ def global_path_root() -> pathlib.Path:
     if getattr(sys, "frozen", False):
         return pathlib.Path(sys.executable).resolve().parent
     return pathlib.Path(__file__).resolve().parent
+
+ABLATION_MARK = "FeatherSlip_Ablation.txt"
+ABLATION_FLAGS = ("timeline", "graph", "notebook", "engram")
+ABLATION_DATA = ("memory.json", "memory_cursor.json", "raw_memories", "memgraph", "notebook", "engram.json", "alter_storage")
+_ABLATION_BOOL = {"on": True, "1": True, "true": True, "yes": True, "off": False, "0": False, "false": False, "no": False}
+
+
+def _ablation_parse(path: pathlib.Path) -> dict:
+    cfg = {}
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError as e:
+        print(f"[消融] 标记文件读不出来, 按正常模式运行: {e}", file=sys.stderr)
+        return cfg
+    for rawline in text.splitlines():
+        line = rawline.split("#", 1)[0].strip()
+        if not line or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip().lower()
+        val = val.strip().lower()
+        if key == "cutoff":
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", val):
+                cfg[key] = val
+            else:
+                print(f"[消融] cutoff 认不出: {val!r}, 已忽略", file=sys.stderr)
+        elif key in ABLATION_FLAGS:
+            if val in _ABLATION_BOOL:
+                cfg[key] = _ABLATION_BOOL[val]
+            else:
+                print(f"[消融] {key} 认不出: {val!r}, 已忽略", file=sys.stderr)
+        else:
+            print(f"[消融] 未知的项: {key}, 已忽略", file=sys.stderr)
+    return cfg
+
+
+ABLATION_PATH = global_path_root() / ABLATION_MARK
+ABLATION_CONFIG = _ablation_parse(ABLATION_PATH) if ABLATION_PATH.is_file() else {}
+
+
+def ablation_on() -> bool:
+    return ABLATION_PATH.is_file()
+
+
+def ablation_enabled(name: str) -> bool:
+    if not ablation_on():
+        return True
+    return ABLATION_CONFIG.get(name, True)
+
+
+def ablation_cutoff():
+    if not ablation_on():
+        return None
+    return ABLATION_CONFIG.get("cutoff")
+
+
+def ablation_banner() -> str:
+    if not ablation_on():
+        return ""
+    st = " ".join(f"{k}={'on' if v else 'off'}" for k, v in ABLATION_CONFIG.items() if k != "cutoff")
+    return f"[消融] 消融模式已启用 | {st or '全开'} cutoff={ABLATION_CONFIG.get('cutoff', '无')} | 工作目录 {global_path_root() / 'ablation_work'}"
+
+
+def ablation_prepare() -> pathlib.Path:
+    work = global_path_root() / "ablation_work"
+    work.mkdir(parents=True, exist_ok=True)
+    base = global_path_root()
+    for name in ABLATION_DATA:
+        dst = work / name
+        if dst.exists():
+            continue
+        src = base / name
+        if src.is_dir():
+            shutil.copytree(src, dst)
+        elif src.is_file():
+            shutil.copy2(src, dst)
+    return work
+
+
+def data_root() -> pathlib.Path:
+    if not ablation_on():
+        return global_path_root()
+    return ablation_prepare()
+
 
 def global_runable() -> list:
     """重启 FeatherSlip 要用的命令行(不含 --Naloxone 与 dump 路径)。

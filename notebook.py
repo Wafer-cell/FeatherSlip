@@ -61,7 +61,7 @@ NAME_RE = re.compile(r"^(\d{8})-(\d+)\.md$")
 
 
 def root():
-    p = utils.global_path_root() / DIRNAME
+    p = utils.data_root() / DIRNAME
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -245,7 +245,13 @@ def _next_seq(cat_dir, stamp):
 
 # --------------------------------------------------------------------------- 工具
 
+def _ablation_off():
+    return not utils.ablation_enabled("notebook")
+
+
 def tool_index(args):
+    if _ablation_off():
+        return "消融模式: notebook 已关闭"
     category = (args.get("category") or "").strip()
     keyword = (args.get("keyword") or "").strip().lower()
     limit = int(args.get("limit") or 40)
@@ -281,6 +287,8 @@ def tool_index(args):
 
 
 def tool_read(args):
+    if _ablation_off():
+        return "消融模式: notebook 已关闭"
     rel = (args.get("path") or "").strip().replace("\\", "/")
     if not rel:
         return "notebook_read 需要 path, 例如 IDA/20261122-01.md"
@@ -301,6 +309,8 @@ def tool_read(args):
 
 
 def tool_write(args):
+    if _ablation_off():
+        return "消融模式: notebook 已关闭"
     title = (args.get("title") or "").strip()
     content = args.get("content") or ""
     category = (args.get("category") or "").strip() or "misc"
@@ -482,6 +492,8 @@ def _library_notes(software=None):
 
 
 def tool_library_list(args):
+    if _ablation_off():
+        return "消融模式: notebook 已关闭"
     software = (args.get("software") or "").strip()
     keyword = (args.get("keyword") or "").strip().lower()
     try:
@@ -524,6 +536,8 @@ def tool_library_list(args):
 
 
 def tool_library_fetch(args):
+    if _ablation_off():
+        return "消融模式: notebook 已关闭"
     url = (args.get("url") or "").strip()
     software = (args.get("software") or "").strip()
     name = (args.get("name") or "").strip()
