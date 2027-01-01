@@ -114,8 +114,8 @@ def global_path_root() -> pathlib.Path:
     return pathlib.Path(__file__).resolve().parent
 
 ABLATION_MARK = "FeatherSlip_Ablation.txt"
-ABLATION_FLAGS = ("timeline", "graph", "notebook", "engram")
-ABLATION_DATA = ("memory.json", "memory_cursor.json", "raw_memories", "memgraph", "notebook", "engram.json", "alter_storage")
+ABLATION_FLAGS = ("timeline", "graph", "notebook", "engram", "alter")
+ABLATION_DATA = ("memory.json", "memory_cursor.json", "raw_memories", "memgraph", "notebook", "engram.json", "alter_storage", "metadata.json")
 _ABLATION_BOOL = {"on": True, "1": True, "true": True, "yes": True, "off": False, "0": False, "false": False, "no": False}
 
 
@@ -271,7 +271,7 @@ def split_sections(body:str) -> dict:
 
 #extrenal things
 
-metadata_path = str(rel2abs_convertor("./metadata.json"))
+metadata_path = str(data_root() / "metadata.json")
 
 def atomic_dump(path: str, data):
     """对外的原子写。外部模块(如人格切换)需要落盘 metadata, 不要直接用 _atomic_dump。"""

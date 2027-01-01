@@ -683,6 +683,8 @@ def set_graph_notifier(fn):
 def _graph_append_async():
     if os.environ.get("FS_V2_AUTOGRAPH", "1") in ("0", "false", "False"):
         return
+    if not utils.ablation_enabled("graph"):
+        return
     t = threading.Thread(target=_graph_append_worker, daemon=True, name="memgraph-append")
     t.start()
 
@@ -694,9 +696,11 @@ def _graph_append_worker():
     try:
         import memgraph as _mg
         _mg.set_sink(lambda s: log.info("[memgraph] " + s))
-        out = os.environ.get("FS_V2_GRAPH_DIR", "./memgraph/main")
-        if not os.path.isabs(out):
-            out = str(utils.rel2abs_convertor(out))
+        out = os.environ.get("FS_V2_GRAPH_DIR", "")
+        if not out:
+            out = str(utils.data_root() / "memgraph" / "main")
+        elif not os.path.isabs(out):
+            out = str(utils.data_root() / out)
         corpus = os.environ.get("FS_V2_CORPUS", MEMORY_PATH)
         t0 = time.perf_counter()
         ns = argparse.Namespace(corpus=corpus, out=out, threads=4, steps_per_day=48)
