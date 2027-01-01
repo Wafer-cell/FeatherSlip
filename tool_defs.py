@@ -403,6 +403,11 @@ TOOLS = [
                         "type":"string",
                         "description":"操作模式(write一个已存在的数据条目会覆盖其内容)",
                         "enum":["write","delete"]
+                    },
+                    "kind":{
+                        "type":"string",
+                        "description":"条目类型: remind=提醒/约束(踩过坑的规矩, 永不衰减); prefer=偏好(久未引用会被降级为待确认)。不填默认 remind",
+                        "enum":["remind","prefer"]
                     }
                 },
                 "required":["key","value","mode"]

@@ -145,7 +145,7 @@ def _engram_render(d: dict) -> str:
     out = []
     for k, v in d.items():
         if isinstance(v, str):
-            v = {"text": v, "kind": "constraint", "since": _ENGRAM_TODAY, "last_used": None}
+            v = {"text": v, "kind": "remind", "since": _ENGRAM_TODAY, "last_used": None}
         tag = "（久未引用，待确认）" if v.get("suspect") else ""
         out.append(f"{k}{tag} : {v.get('text', '')} | ")
     return "".join(out)
@@ -583,10 +583,12 @@ def handle_important(collect,messages:list):
         file = json.load(f)
     if mode == "write":
         old = file.get(key)
-        kind = old.get("kind", "constraint") if isinstance(old, dict) else "constraint"
+        kind = param.get("kind") or (old.get("kind", "remind") if isinstance(old, dict) else "remind")
+        if kind not in ("remind", "prefer"):
+            kind = "remind"
         since = old.get("since", _ENGRAM_TODAY) if isinstance(old, dict) else _ENGRAM_TODAY
         file[key] = {"text": value, "kind": kind, "since": since, "last_used": _ENGRAM_TODAY}
-        content = f"键: {key} 已创建"
+        content = f"键: {key} 已创建({kind})"
     else:
         if file.pop(key,"nope") != "nope":
             content = f"键: {key} 已删除"
