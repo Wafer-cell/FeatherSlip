@@ -7,7 +7,12 @@ import argparse
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEF_STORE = os.path.join(HERE, "memgraph", "main")
+try:
+    import utils
+    _DEF_ROOT = str(utils.data_root())
+except Exception:
+    _DEF_ROOT = HERE
+DEF_STORE = os.path.join(_DEF_ROOT, "memgraph", "main")
 
 ALPHA = 0.5
 STEPS_PER_DAY = 48

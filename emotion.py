@@ -23,6 +23,11 @@ def _default_main():
     env = os.environ.get("FS_V2_GRAPH_DIR")
     if env:
         return env
+    try:
+        import utils
+        return os.path.join(str(utils.data_root()), "memgraph", "main")
+    except Exception:
+        pass
     r = _repo_root()
     if r:
         return os.path.join(r, "memgraph", "main")

@@ -16,7 +16,12 @@ if __name__ != "__main__":
 P_SILENT = 0.35
 CUT_ALPHA = 0.05
 
-OUT = os.path.join(HERE, "memgraph", "main")
+try:
+    import utils
+    _DEF_ROOT = str(utils.data_root())
+except Exception:
+    _DEF_ROOT = HERE
+OUT = os.path.join(_DEF_ROOT, "memgraph", "main")
 
 
 class Store:

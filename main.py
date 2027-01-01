@@ -50,7 +50,7 @@ if "--fc-client" in sys.argv:
     raise SystemExit(0)
 
 
-LOG_DIR = utils.rel2abs_convertor("./logs")
+LOG_DIR = str(utils.data_root() / "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
 LOG_FILE = os.path.join(LOG_DIR, f"{datetime.date.today().isoformat()}.log")
 root = logging.getLogger()
@@ -58,6 +58,8 @@ root.handlers.clear()
 fh = logging.FileHandler(LOG_FILE, encoding='utf-8', mode="a")
 fh.setFormatter(logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s', datefmt='%m-%d %H:%M:%S'))
 root.addHandler(fh)
+if utils.ablation_on():
+    root.info(utils.ablation_banner())
 renderer = console.Renderer()
 alt_switch = switcher.POTRouter()
 root.setLevel(logging.INFO)
@@ -109,13 +111,14 @@ memorizer = memory.MemoryManager(c,con_core,0)
 
 system_prompt = "RP提示词(如空则请忽略):" + alt_switch.load(memorizer.metadata["default"] if "default" in memorizer.metadata and memorizer.metadata.get("default") != "" else "") + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | Function Calling目前仅支持串行执行(若并行则只会执行第一个tool) | FS本身是一个终端程序, 如果有一个终端挡住了你的视野, 最小化即可. 若直接关闭将导致意外退出 | 图记忆(recall_graph)可在不明确具体事件日期时靠这个来回忆(建议优先使用这个, recall_memories建议在需要硬性事实时使用) {memorizer.system_prompt_hook()} | 笔记本已在 notebook/ 启用(notebook_index / notebook_read / notebook_write): 写新笔记前先 notebook_index 看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答, 别凭印象。单条上限 16KB。文档库在 notebook/library/(library_list 查有哪些文档, library_fetch 抓网页存进去), 与主索引分开, 查某个库或框架的 API 用法时先看这里再联网 | " 
 
-if os.path.exists(utils.rel2abs_convertor("./engram.json")):
-    with open(utils.rel2abs_convertor("./engram.json"),"r",encoding="utf-8") as f:
+ENGRAM_PATH = str(utils.data_root() / "engram.json")
+if os.path.exists(ENGRAM_PATH):
+    with open(ENGRAM_PATH,"r",encoding="utf-8") as f:
             file = json.load(f)
 else:
-    with open(utils.rel2abs_convertor("./engram.json"),"w",encoding="utf-8") as f:
+    with open(ENGRAM_PATH,"w",encoding="utf-8") as f:
         json.dump({},f,ensure_ascii=False)
-    with open(utils.rel2abs_convertor("./engram.json"),"r",encoding="utf-8") as f:
+    with open(ENGRAM_PATH,"r",encoding="utf-8") as f:
             file = json.load(f)
 
 _PORTABLE_PY = utils.rel2abs_convertor("FSEnv_portable/python.exe")
@@ -138,7 +141,7 @@ if not os.path.isfile(_PORTABLE_PY):
 
 engram = str(file)
 
-messages = [{"role": "system", "content": system_prompt + f"特别的记忆: {engram}"}]
+messages = [{"role": "system", "content": system_prompt + (f"特别的记忆: {engram}" if utils.ablation_enabled("engram") else "")}]
 pos_data = ((0, 0), [])
 pending = []
 
@@ -558,12 +561,15 @@ def ptc_handle(collect,messages:list):
     return messages
 
 def handle_important(collect,messages:list):
+    if not utils.ablation_enabled("engram"):
+        messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "消融模式: 印迹已关闭"})
+        return messages
     param = json.loads(collect["params"])
     value = param["value"]
     key = param["key"]
     mode = param["mode"]
     content = ""
-    with open(utils.rel2abs_convertor("./engram.json"),"r",encoding="utf-8") as f:
+    with open(ENGRAM_PATH,"r",encoding="utf-8") as f:
         file = json.load(f)
     if mode == "write":
         file[key] = value
@@ -573,7 +579,7 @@ def handle_important(collect,messages:list):
             content = f"键: {key} 已删除"
         else:
             content = f"键: {key} 删除失败, 字典内疑似该键已被删除"
-    with open(utils.rel2abs_convertor("./engram.json"),"w",encoding="utf-8") as f:
+    with open(ENGRAM_PATH,"w",encoding="utf-8") as f:
         json.dump(file,f,ensure_ascii=False)    
     messages.append({"role": "tool", "tool_call_id": collect["id"], "content": content})
     return messages
@@ -614,6 +620,9 @@ class _EmptyGraph(Exception):
 
 
 def recall_graph_process(collect,messages:list):
+    if not utils.ablation_enabled("graph"):
+        messages.append({"role": "tool", "tool_call_id": collect["id"], "content": "消融模式: 图记忆已关闭, 本次没有可回忆的东西"})
+        return messages
     params = json.loads(collect["params"])
     query = (params.get("query") or "").strip()
     try:
@@ -1680,6 +1689,8 @@ def _chat_send_line(text:str):
 
 
 def _graph_dir() -> str:
+    if not utils.ablation_enabled("graph"):
+        return str(utils.data_root() / "memgraph" / "main")
     d = os.environ.get("FS_V2_GRAPH_DIR", "./memgraph/main")
     return d if os.path.isabs(d) else os.path.normpath(os.path.join(BASE_DIR, d))
 
@@ -1746,6 +1757,9 @@ def _fence_check_ptc(code: str) -> str:
 
 
 def _refill_worker():
+    if not utils.ablation_enabled("graph"):
+        root.info("[refill] 消融模式: 图记忆已关闭, 跳过")
+        return
     out = _graph_dir()
     import emotion, memgraph
     memgraph.set_sink(lambda s: root.info("[refill] " + str(s)))
@@ -2211,7 +2225,7 @@ def main():
                         _blines.append("[FeatherChat 群发] {}: {}".format(_bm.get("sender", "?"), _bbody))
                     messages.append({"role": "user", "content": "\n".join(_blines)})
                 messages.append(user_decorator({"role": "user", "content": dat}))
-                if utils.input_source == "user":
+                if utils.input_source == "user" and utils.ablation_enabled("timeline") and utils.ablation_enabled("graph"):
                     try:
                         judge.maybe_spawn(c, con_core["model"], dat, messages, _graph_dir(), root)
                     except Exception:
