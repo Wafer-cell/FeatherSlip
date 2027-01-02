@@ -1789,6 +1789,28 @@ def _chat_login(arg:str) -> str:
     return ""
 
 
+def _launch_ui() -> bool:
+    cands = [
+        os.path.join(BASE_DIR, "FeatherSlip_UI.exe"),
+        os.path.join(BASE_DIR, "FeatherSlip_UI", "FeatherSlip_UI.exe"),
+    ]
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(sys.executable)
+        cands.insert(0, os.path.join(exe_dir, "FeatherSlip_UI.exe"))
+        cands.insert(1, os.path.join(exe_dir, "FeatherSlip_UI", "FeatherSlip_UI.exe"))
+    for path in cands:
+        if not os.path.isfile(path):
+            continue
+        try:
+            subprocess.Popen([path], cwd=os.path.dirname(path),
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+            root.info(f"/chat: 已拉起 UI {path}")
+            return True
+        except Exception as e:
+            root.exception(f"/chat: 拉起 UI 失败: {e}")
+    return False
+
+
 def chat_mode_enter(arg:str = "") -> str:
     """进入聊天模式, 参数是聊天身份: /chat 或 /chat <uid> [昵称]。
 
@@ -1797,6 +1819,8 @@ def chat_mode_enter(arg:str = "") -> str:
     现在主循环自己就是聊天模式的输入行 reader, 这里只起一条显示线程。
     """
     global _CHAT_DISPLAY_THREAD
+    if _launch_ui():
+        return ""
     adapter = active_send.start_chatroom_watcher()
     if adapter is None:
         return "聊天室不可用: 没有 chat id, 或者 chatroom server 连不上"

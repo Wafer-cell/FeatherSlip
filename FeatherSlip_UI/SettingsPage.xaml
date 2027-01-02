@@ -4,4 +4,28 @@
              x:Class="FeatherSlip_UI.SettingsPage"
              Title="设置"
              BackgroundColor="{DynamicResource PageBackgroundColor}">
+    <Grid RowDefinitions="*,Auto" Padding="10" ColumnDefinitions="*,Auto" RowSpacing="5">
+        <ScrollView Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="4">
+            <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*" Padding="10" RowSpacing="5" ColumnDefinitions="Auto,*,Auto">
+                <Label Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Text="-命令-" FontSize="17"/>
+                <Label Grid.Row="1" Grid.Column="0" Text="FS命令"/>
+                <Entry x:Name="CmdBox" Grid.Row="1" Grid.Column="1" Completed="SendCmd" Margin="0,0,0,5"/>
+                <Button Grid.Row="1" Grid.Column="2" Text="发送" BackgroundColor="{DynamicResource NavigationBarColor}" Clicked="SendCmd"/>
+                <Label Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" x:Name="CmdOut" FontSize="13"/>
+                <Label Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3" Text="-后端-" FontSize="17"/>
+                <Label Grid.Row="4" Grid.Column="0" Text="聊天室"/>
+                <Label Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" x:Name="ChatAddr"/>
+                <Label Grid.Row="5" Grid.Column="0" Text="FS状态"/>
+                <Label Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" x:Name="StatusAddr"/>
+                <Label Grid.Row="6" Grid.Column="0" Text="高权Shell"/>
+                <Label Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" x:Name="WorkerAddr"/>
+                <Button Grid.Row="7" Grid.Column="0" BackgroundColor="{DynamicResource NavigationBarColor}" Text="查看当前环境信息" Clicked="RefreshData"/>
+                <Label Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="3" Text="-身份-" FontSize="17"/>
+                <Label Grid.Row="9" Grid.Column="0" Text="显示名"/>
+                <Entry Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="2" x:Name="UiNameBox" Completed="UpdateUiName"/>
+            </Grid>
+        </ScrollView>
+        <Button Grid.Row="1" BackgroundColor="{DynamicResource NavigationBarColor}"
+                Grid.Column="1" Text="退出设置" Clicked="OnBackClicked" HorizontalOptions="End"/>
+    </Grid>
 </ContentPage>

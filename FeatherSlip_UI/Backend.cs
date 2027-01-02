@@ -9,7 +9,7 @@ public static class Backend
     public const string StatusBase = "http://127.0.0.1:8002";
     public const string WorkerBase = "http://127.0.0.1:10721";
     public const string UiId = "ui";
-    public const string UiName = "UI";
+    public static string UiName = "UI";
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(3) };
 
@@ -86,6 +86,36 @@ public static class Backend
         catch
         {
             return null;
+        }
+    }
+
+    public static async Task<(bool ok, string[] lines)> Command(string text)
+    {
+        try
+        {
+            var r = await Http.PostAsJsonAsync($"{StatusBase}/command", new { command = text });
+            var body = await r.Content.ReadAsStringAsync();
+            var lines = new List<string>();
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                var ok = root.TryGetProperty("ok", out var o) && o.ValueKind == JsonValueKind.True;
+                if (root.TryGetProperty("lines", out var ls) && ls.ValueKind == JsonValueKind.Array)
+                    foreach (var l in ls.EnumerateArray())
+                        lines.Add(l.GetString() ?? "");
+                if (!ok && lines.Count == 0 && root.TryGetProperty("error", out var err))
+                    lines.Add(err.GetString() ?? "");
+                return (ok, lines.ToArray());
+            }
+            catch
+            {
+                return (false, new[] { body });
+            }
+        }
+        catch (Exception e)
+        {
+            return (false, new[] { e.Message });
         }
     }
 }
