@@ -4,11 +4,22 @@
     xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
     xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
     xmlns:local="clr-namespace:FeatherSlip_UI"
-    Title="FeatherSlip_UI">
-
-    <ShellContent
-        Title="Home"
-        ContentTemplate="{DataTemplate local:MainPage}"
-        Route="MainPage" />
-
+    Title="FeatherSlip"
+    BackgroundColor="{DynamicResource PageBackgroundColor}"
+    TitleColor="White"
+    FlyoutBehavior="Flyout"
+    FlyoutBackgroundColor="{DynamicResource TertiaryTextColor}">
+    <FlyoutItem Title="聊天" Route="MainPage" >
+        <ShellContent
+            ContentTemplate="{DataTemplate local:MainPage}"
+            Route="MainPage" />
+    </FlyoutItem>
+    <Shell.FlyoutFooter>
+        <StackLayout Padding="5" Orientation="Horizontal" Spacing="5">
+            <Button Clicked="SettingsClicked" Text="设置" BackgroundColor="{DynamicResource NavigationBarColor}"/>
+            <Button Clicked="DiagClicked" Text="诊断" BackgroundColor="{DynamicResource NavigationBarColor}"/>
+            <Label Text="     .    "/>
+            <Button Clicked="BackendShutdownClicked" Text="关闭FeatherSlip后端" BackgroundColor="DarkRed" />
+        </StackLayout>
+    </Shell.FlyoutFooter>
 </Shell>

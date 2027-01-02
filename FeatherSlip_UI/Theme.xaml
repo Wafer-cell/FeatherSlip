@@ -1,0 +1,10 @@
+﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+                    x:Class="FeatherSlip_UI.Theme">
+    <Color x:Key="PageBackgroundColor">#c6c6c6</Color>
+    <Color x:Key="NavigationBarColor">#8c8c8c</Color>
+    <Color x:Key="PrimaryTextColor">Black</Color>
+    <Color x:Key="SecondaryTextColor">#aa974b</Color>
+    <Color x:Key="TertiaryTextColor">#bebebe</Color>
+    <Color x:Key="TransparentColor">Transparent</Color>
+</ResourceDictionary>

@@ -42,7 +42,7 @@ class POTRouter:
             return result
         else:
             return ""
-
+        
     def get_alters(self) -> list[str]:
         result = []
         for identity in self.readed_alters:
