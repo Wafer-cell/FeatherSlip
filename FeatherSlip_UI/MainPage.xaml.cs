@@ -118,7 +118,11 @@ namespace FeatherSlip_UI
 
         private async Task LoadHistory()
         {
-            var j = await Backend.GetJson($"{Backend.ChatBase}/history?after=0&limit=200");
+            var st = await Backend.GetJson($"{Backend.ChatBase}/status");
+            long seq = st is { } s && s.TryGetProperty("seq", out var q) && q.ValueKind == JsonValueKind.Number
+                ? q.GetInt64() : 0;
+            var after = Math.Max(0, seq - 200);
+            var j = await Backend.GetJson($"{Backend.ChatBase}/history?after={after}&limit=200");
             if (j is not { } o || !o.TryGetProperty("messages", out var arr)) return;
             foreach (var e in arr.EnumerateArray())
             {
