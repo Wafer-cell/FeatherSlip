@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text.Json;
 
 namespace FeatherSlip_UI;
@@ -13,12 +12,17 @@ public static class Backend
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(3) };
 
+    private static string Esc(string? s) => JsonEncodedText.Encode(s ?? "").Value;
+
+    private static StringContent Json(string body) =>
+        new(body, System.Text.Encoding.UTF8, "application/json");
+
     public static async Task<bool> Register(string id, string name)
     {
         try
         {
-            var r = await Http.PostAsJsonAsync($"{ChatBase}/register",
-                new { identity = id, visible_name = name });
+            var r = await Http.PostAsync($"{ChatBase}/register",
+                Json($"{{\"identity\":\"{Esc(id)}\",\"visible_name\":\"{Esc(name)}\"}}"));
             return r.IsSuccessStatusCode;
         }
         catch
@@ -71,14 +75,18 @@ public static class Backend
     {
         try
         {
-            var r = await Http.PostAsJsonAsync($"{ChatBase}/msg", new
+            string toJson = to switch
             {
-                sender,
-                body,
-                to,
-                client_msg_id = Guid.NewGuid().ToString("N"),
-                meta = meta ?? new Dictionary<string, object>(),
-            });
+                string one => $"\"{Esc(one)}\"",
+                System.Collections.IEnumerable many => "[" + string.Join(",", many.Cast<object>().Select(x => $"\"{Esc(x?.ToString())}\"")) + "]",
+                _ => "\"*\"",
+            };
+            string metaJson = "{}";
+            if (meta is { Count: > 0 })
+                metaJson = "{" + string.Join(",", meta.Select(kv => $"\"{Esc(kv.Key)}\":\"{Esc(kv.Value?.ToString())}\"")) + "}";
+            var payload = $"{{\"sender\":\"{Esc(sender)}\",\"body\":\"{Esc(body)}\",\"to\":{toJson}," +
+                          $"\"client_msg_id\":\"{Guid.NewGuid():N}\",\"meta\":{metaJson}}}";
+            var r = await Http.PostAsync($"{ChatBase}/msg", Json(payload));
             if (!r.IsSuccessStatusCode) return null;
             var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
             return doc.RootElement.TryGetProperty("seq", out var s) ? s.GetInt64() : null;
@@ -93,7 +101,7 @@ public static class Backend
     {
         try
         {
-            var r = await Http.PostAsJsonAsync($"{StatusBase}/command", new { command = text });
+            var r = await Http.PostAsync($"{StatusBase}/command", Json($"{{\"command\":\"{Esc(text)}\"}}"));
             var body = await r.Content.ReadAsStringAsync();
             var lines = new List<string>();
             try
