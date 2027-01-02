@@ -9,6 +9,7 @@ namespace FeatherSlip_UI
         int count = 0;
         long lastSeq = 0;
         bool _started = false;
+        bool _bulk = false;
         ClientWebSocket? _ws;
 
         public MainPage()
@@ -49,31 +50,10 @@ namespace FeatherSlip_UI
         private void Render(ChatMsg m)
         {
             bool mine = m.Sender == Backend.UiId;
-            AddChat(mine ? UserMsg(m.Body) : CatMsg(m), mine ? 3 : 0);
+            AddChat(MsgGrid(m, mine), mine ? 3 : 0);
         }
 
-        public Grid UserMsg(string text)
-        {
-            var grid = new Grid
-            {
-                ColumnDefinitions = { new ColumnDefinition { Width = GridLength.Star } },
-                RowDefinitions = { new RowDefinition { Height = GridLength.Auto } },
-                ColumnSpacing = 4,
-                RowSpacing = 4
-            };
-            var body = new Editor
-            {
-                Text = text,
-                IsReadOnly = true,
-                AutoSize = EditorAutoSizeOption.TextChanges,
-                TextColor = Colors.Black
-            };
-            body.SetDynamicResource(VisualElement.BackgroundColorProperty, "SecondaryTextColor");
-            grid.Add(body, 0, 0);
-            return grid;
-        }
-
-        public Grid CatMsg(ChatMsg m)
+        public Grid MsgGrid(ChatMsg m, bool mine)
         {
             var grid = new Grid
             {
@@ -102,9 +82,15 @@ namespace FeatherSlip_UI
                 AutoSize = EditorAutoSizeOption.TextChanges,
                 TextColor = Colors.Black
             };
-            body.SetDynamicResource(VisualElement.BackgroundColorProperty, "NavigationBarColor");
+            body.SetDynamicResource(VisualElement.BackgroundColorProperty, mine ? "SecondaryTextColor" : "NavigationBarColor");
             grid.Add(body, 0, 1);
             return grid;
+        }
+
+        private void Local(string text)
+        {
+            var m = new ChatMsg(0, Backend.UiId, text, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            AddChat(MsgGrid(m, true), 3);
         }
 
         public void AddChat(Grid views, int direction)
@@ -113,7 +99,21 @@ namespace FeatherSlip_UI
             ChatArea.Add(views, column: direction, row: count);
             Grid.SetColumnSpan(views, 2);
             count++;
-            _ = Area.ScrollToAsync(views, ScrollToPosition.End, true);
+            if (!_bulk) ScrollToBottom();
+        }
+
+        private void ScrollToBottom()
+        {
+            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(60), async () =>
+            {
+                try
+                {
+                    await Area.ScrollToAsync(0, Area.ContentSize.Height, true);
+                }
+                catch
+                {
+                }
+            });
         }
 
         private async Task LoadHistory()
@@ -124,6 +124,7 @@ namespace FeatherSlip_UI
             var after = Math.Max(0, seq - 200);
             var j = await Backend.GetJson($"{Backend.ChatBase}/history?after={after}&limit=200");
             if (j is not { } o || !o.TryGetProperty("messages", out var arr)) return;
+            _bulk = true;
             foreach (var e in arr.EnumerateArray())
             {
                 if (IsControl(e)) continue;
@@ -132,6 +133,8 @@ namespace FeatherSlip_UI
                 lastSeq = m.Seq;
                 Render(m);
             }
+            _bulk = false;
+            if (count > 0) ScrollToBottom();
         }
 
         private async Task WsLoop()
@@ -214,16 +217,16 @@ namespace FeatherSlip_UI
             var text = InputBox.Text?.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
             if (string.IsNullOrEmpty(text)) return;
             InputBox.Text = string.Empty;
-            AddChat(UserMsg(text), 3);
+            Local(text);
             var parts = (await Backend.Participants()).Where(p => p != Backend.UiId).ToList();
             if (parts.Count == 0)
             {
-                AddChat(UserMsg("[未连接到 FeatherChat 服务器, 消息没有发出]"), 3);
+                Local("[未连接到 FeatherChat 服务器, 消息没有发出]");
                 return;
             }
             var seq = await Backend.Send(Backend.UiId, text, parts);
             if (seq is null)
-                AddChat(UserMsg("[FeatherChat 服务器没有接受这条消息]"), 3);
+                Local("[FeatherChat 服务器没有接受这条消息]");
         }
     }
 }
