@@ -10,7 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def _repo_root():
     d = os.path.dirname(os.path.abspath(__file__))
     for _ in range(5):
-        if os.path.isfile(os.path.join(d, "main.py")) and os.path.isfile(os.path.join(d, "memory.json")):
+        if os.path.isfile(os.path.join(d, "main.py")) and os.path.isdir(os.path.join(d, "memory")):
             return d
         up = os.path.dirname(d)
         if up == d:
@@ -25,7 +25,7 @@ def _default_main():
         return env
     try:
         import utils
-        return os.path.join(str(utils.data_root()), "memgraph", "main")
+        return os.path.join(str(utils.memory_root()), "memgraph", "main")
     except Exception:
         pass
     r = _repo_root()

@@ -42,7 +42,6 @@ import utils
 log = logging.getLogger("notebook")
 
 MAX_BYTES = 16 * 1024
-DIRNAME = "notebook"
 INDEX_NAME = "index.json"
 
 # 文档库: notebook/library/<软件>/<slug>__<YYYYMMDD-HHMM>.md
@@ -61,9 +60,7 @@ NAME_RE = re.compile(r"^(\d{8})-(\d+)\.md$")
 
 
 def root():
-    p = utils.data_root() / DIRNAME
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return utils.notebook_root()
 
 
 def index_path():

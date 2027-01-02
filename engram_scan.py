@@ -26,7 +26,7 @@ def _grams(s):
 
 def _load():
     out = {}
-    base = utils.data_root() / "raw_memories"
+    base = utils.memory_root() / "raw_memories"
     for path in sorted(base.glob("*.json")):
         try:
             msgs = json.loads(path.read_text(encoding="utf-8"))
@@ -89,7 +89,7 @@ def scan():
 
 
 def write_watch(cands):
-    path = utils.data_root() / "engram.json"
+    path = utils.memory_root() / "engram.json"
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

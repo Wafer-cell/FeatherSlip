@@ -18,7 +18,7 @@ CUT_ALPHA = 0.05
 
 try:
     import utils
-    _DEF_ROOT = str(utils.data_root())
+    _DEF_ROOT = str(utils.memory_root())
 except Exception:
     _DEF_ROOT = HERE
 OUT = os.path.join(_DEF_ROOT, "memgraph", "main")

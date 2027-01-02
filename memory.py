@@ -13,13 +13,15 @@ import utils
 
 log = logging.getLogger("memory")
 
-RAW_DIR = str(utils.data_root() / "raw_memories")
+_MEM_ROOT = str(utils.memory_root())
+RAW_DIR = os.path.join(_MEM_ROOT, "raw_memories")
 RAW_SEG_LIMIT = 1200      # 单段原文保留的最长字符数
 RAW_TOOL_SEG_LIMIT = 2000 # 工具返回段留得更长一些, 报错和结论往往在末尾
 RAW_FETCH_LIMIT = 6       # 单条事件最多挂几段正文原文
 RAW_TOOL_LIMIT = 12       # 单条事件最多挂几段工具执行记录(调用/返回/附件), 额度独立于正文
-MEMORY_PATH = str(utils.data_root() / "memory.json")
-CURSOR_PATH = str(utils.data_root() / "memory_cursor.json")   # 归档游标: 上次归档到第几条 + 尾部哈希用于对齐
+MEMORY_PATH = os.path.join(_MEM_ROOT, "memory.json")
+MEM_META_PATH = os.path.join(_MEM_ROOT, "mem_meta.json")
+CURSOR_PATH = os.path.join(_MEM_ROOT, "memory_cursor.json")   # 归档游标: 上次归档到第几条 + 尾部哈希用于对齐
 CURSOR_TAIL = 16          # 存最近多少条的哈希做对齐校验
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -43,10 +45,23 @@ def _raw_path(date: str, session: int) -> str:
         return os.path.join(RAW_DIR, f"{date}.json")
     return os.path.join(RAW_DIR, f"{date}_session_{session}.json")
 
+def _load_mem_meta() -> dict:
+    try:
+        with open(MEM_META_PATH, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+        return meta if isinstance(meta, dict) else {}
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def _save_mem_meta(meta: dict) -> None:
+    utils.atomic_dump(MEM_META_PATH, meta)
+
+
 def allocate_session() -> int:
     """新开一轮: 取当日已用最大值 +1 并回写, 同时把 current 记成本次编号"""
     today = datetime.date.today().isoformat()
-    meta = utils.load_meta_file()
+    meta = _load_mem_meta()
     sessions = meta.get("sessions")
     if not isinstance(sessions, dict):
         sessions = {}
@@ -56,7 +71,7 @@ def allocate_session() -> int:
         last = -1
     sessions[today] = last + 1
     meta["current"] = sessions[today]
-    utils.atomic_dump(utils.metadata_path, meta)
+    _save_mem_meta(meta)
     log.info(f"新开会话: {today} s{sessions[today]}")
     return sessions[today]
 
@@ -65,9 +80,9 @@ def resume_session() -> int:
     """纳洛酮恢复: 沿用崩溃那轮的会话编号, 不递增也不写盘。
     新开的号会落在新的 raw 池里, 而恢复出来的上下文属于崩溃那轮的事件,
     两者混在一起就是又一份割裂的归档"""
-    meta = utils.load_meta_file()
+    meta = _load_mem_meta()
     cur = meta.get("current")
-    log.debug(f"resume_session: metadata.current={cur!r}")
+    log.debug(f"resume_session: mem_meta.current={cur!r}")
     if isinstance(cur, bool) or not isinstance(cur, int) or cur < 0:
         # 兼容只有 sessions 没有 current 的旧 metadata: 退化成当日最大编号
         sessions = meta.get("sessions")
@@ -88,6 +103,8 @@ class MemoryManager:
         os.makedirs(RAW_DIR, exist_ok=True)
         if not os.path.exists(MEMORY_PATH):
             utils.atomic_dump(MEMORY_PATH, {})
+        if not os.path.exists(MEM_META_PATH):
+            utils.atomic_dump(MEM_META_PATH, {})
         self.client = client
         self.core_config = core_config
         self.memory = self._load_disk()
@@ -698,7 +715,7 @@ def _graph_append_worker():
         _mg.set_sink(lambda s: log.info("[memgraph] " + s))
         out = os.environ.get("FS_V2_GRAPH_DIR", "")
         if not out:
-            out = str(utils.data_root() / "memgraph" / "main")
+            out = str(utils.memory_root() / "memgraph" / "main")
         elif not os.path.isabs(out):
             out = str(utils.data_root() / out)
         corpus = os.environ.get("FS_V2_CORPUS", MEMORY_PATH)

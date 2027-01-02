@@ -9,7 +9,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 try:
     import utils
-    _DEF_ROOT = str(utils.data_root())
+    _DEF_ROOT = str(utils.memory_root())
 except Exception:
     _DEF_ROOT = HERE
 DEF_STORE = os.path.join(_DEF_ROOT, "memgraph", "main")

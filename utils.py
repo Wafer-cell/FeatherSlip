@@ -115,7 +115,7 @@ def global_path_root() -> pathlib.Path:
 
 ABLATION_MARK = "FeatherSlip_Ablation.txt"
 ABLATION_FLAGS = ("timeline", "graph", "notebook", "engram", "alter")
-ABLATION_DATA = ("memory.json", "memory_cursor.json", "raw_memories", "memgraph", "notebook", "engram.json", "alter_storage", "metadata.json")
+ABLATION_DATA = ("memory", "notebook", "alter_storage", "metadata.json")
 _ABLATION_BOOL = {"on": True, "1": True, "true": True, "yes": True, "off": False, "0": False, "false": False, "no": False}
 
 
@@ -195,6 +195,37 @@ def data_root() -> pathlib.Path:
     if not ablation_on():
         return global_path_root()
     return ablation_prepare()
+
+
+def alter_id() -> str:
+    name = _load_meta_file().get("default")
+    if not isinstance(name, str) or not name:
+        return "_unset"
+    path = data_root() / "alter_storage" / (name + ".md")
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return name
+    if lines and lines[0].strip() == "---":
+        for line in lines[1:]:
+            if line.strip() == "---":
+                break
+            key, _, val = line.partition(":")
+            if key.strip() == "id" and val.strip():
+                return val.strip()
+    return name
+
+
+def memory_root() -> pathlib.Path:
+    p = data_root() / "memory" / alter_id()
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def notebook_root() -> pathlib.Path:
+    p = data_root() / "notebook" / alter_id()
+    p.mkdir(parents=True, exist_ok=True)
+    return p
 
 
 def global_runable() -> list:

@@ -111,7 +111,7 @@ memorizer = memory.MemoryManager(c,con_core,0)
 
 system_prompt = "RP提示词(如空则请忽略):" + (alt_switch.load(memorizer.metadata["default"] if "default" in memorizer.metadata and memorizer.metadata.get("default") != "" else "") if utils.ablation_enabled("alter") else "") + f"| 如果任务目标不明确请不要猜测, 允许再次询问用户任务细节, 以及思维链请使用中文输出 | 请注意, 不要进行坐标估测以及像素计算, 使用坐标数据点(例如A5, 其本身就是坐标点)即可 | Function Calling目前仅支持串行执行(若并行则只会执行第一个tool) | FS本身是一个终端程序, 如果有一个终端挡住了你的视野, 最小化即可. 若直接关闭将导致意外退出 | 图记忆(recall_graph)可在不明确具体事件日期时靠这个来回忆(建议优先使用这个, recall_memories建议在需要硬性事实时使用) {memorizer.system_prompt_hook()} | 笔记本已在 notebook/ 启用(notebook_index / notebook_read / notebook_write): 写新笔记前先 notebook_index 看一眼有没有同类的; 用户问起以前的事、某次调试、某个决定时, 先查索引再回答, 别凭印象。单条上限 16KB。文档库在 notebook/library/(library_list 查有哪些文档, library_fetch 抓网页存进去), 与主索引分开, 查某个库或框架的 API 用法时先看这里再联网 | " 
 
-ENGRAM_PATH = str(utils.data_root() / "engram.json")
+ENGRAM_PATH = str(utils.memory_root() / "engram.json")
 if os.path.exists(ENGRAM_PATH):
     with open(ENGRAM_PATH,"r",encoding="utf-8") as f:
             file = json.load(f)
@@ -1862,7 +1862,7 @@ def _chat_send_line(text:str):
 
 def _graph_dir() -> str:
     if not utils.ablation_enabled("graph"):
-        return str(utils.data_root() / "memgraph" / "main")
+        return str(utils.memory_root() / "memgraph" / "main")
     d = os.environ.get("FS_V2_GRAPH_DIR", "./memgraph/main")
     return d if os.path.isabs(d) else os.path.normpath(os.path.join(BASE_DIR, d))
 
