@@ -102,6 +102,12 @@ if not os.path.exists(utils.rel2abs_convertor("LICENSE")):
     with open(utils.rel2abs_convertor("LICENSE"),"w",encoding="utf-8") as f:
         f.write(data)
 
+if not os.path.exists(utils.rel2abs_convertor("FeatherSlip_UI")):
+    root.info("无UI, 将自动释放")
+    _UI_ZIP = utils.internal_file_pointer("FeatherSlip_UI.zip")[1]
+    with zipfile.ZipFile(_UI_ZIP) as _z:
+        _z.extractall(utils.rel2abs_convertor(""))
+
 c = openai.OpenAI(
     api_key=con_core["key"],
     base_url=con_core["url"],
