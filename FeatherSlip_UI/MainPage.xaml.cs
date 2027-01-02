@@ -207,7 +207,7 @@ namespace FeatherSlip_UI
 
         private async void OnEmit(object sender, EventArgs e)
         {
-            var text = InputBox.Text?.Trim();
+            var text = InputBox.Text?.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
             if (string.IsNullOrEmpty(text)) return;
             InputBox.Text = string.Empty;
             AddChat(UserMsg(text), 3);
