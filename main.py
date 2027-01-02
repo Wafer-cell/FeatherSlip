@@ -2378,7 +2378,8 @@ def main():
     if utils.head_mode.is_set():
         if active_send.start_chatroom_watcher() is None:
             root.error("head模式: FeatherChat watcher 未启动, 本次不会有任何输入")
-        _launch_fc_client()
+        if not _launch_ui():
+            _launch_fc_client()
     shell_worker_handler()
     proc_thread = threading.Thread(target=process,daemon=True)
     proc_thread.start()
