@@ -96,7 +96,7 @@ def kw_extract(text: str) -> list:
         jieba.setLogLevel(_lg.ERROR)
         _KW_QUIET = True
     tags = jieba.analyse.extract_tags(text, topK=KW_TOPK + len(KW_STOP), allowPOS=KW_POS)
-    return [w for w in tags if w.lower() not in KW_STOP][:KW_TOPK]
+    return [w for w in tags if str(w).lower() not in KW_STOP][:KW_TOPK]
 
 
 
