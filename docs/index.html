@@ -156,6 +156,10 @@
     <p>给文件读写和代码执行套一圈白名单护栏，踩出去直接拒掉 (但拦截能力有限zwz)</p>
   </div>
   <div class="card">
+    <h3>🖥️ FeatherSlip_UI</h3>
+    <p>一个 .NET MAUI 写的 Windows 桌面前端: 聊天气泡、工具提示、命令台, 还有一页诊断</p>
+  </div>
+  <div class="card">
     <h3>🛠️ 工具执行</h3>
     <p>屏幕理解、文件读写、网络搜索、Python 代码执行（ptc）、高权限 shell 等</p>
   </div>
@@ -208,6 +212,18 @@
   <li><strong>记忆相册</strong>：收着本地或摄像头拍的照片/影像（PNG）</li>
 </ul>
 
+<h3>记忆存储</h3>
+<p>
+  所有记忆按 <strong>FeatherChat ID</strong> 分目录存放：<code>memory/&lt;FC ID&gt;/</code> 装时间线、图记忆、印迹与原文池，
+  <code>notebook/&lt;FC ID&gt;/</code> 装笔记本、相册与文档库。一张人格卡一套独立记忆,
+  换卡就换一套, 互相看不见
+</p>
+<p>
+  印迹分三档: <code>remind</code> (踩过坑的约束, 永不衰减) / <code>prefer</code> (偏好, 30 天没被确认就挂「待确认」)
+  / <code>watch</code> (待观察, 14 天)。过期只看最后一次被确认的日期
+</p>
+<p class="muted">本节由 华夫雨 撰写</p>
+
 <h2>FeatherChat</h2>
 <p>
   一套类似早期 BBS 的本地聊天界面，默认蹲在 <code>localhost:8000</code>
@@ -220,9 +236,35 @@
   把 <code>config.yaml</code> 的 <code>optional.interface</code> 改成 <code>head</code>，
   FeatherSlip 就收起爪子不再读终端：没有 <code>&gt;</code> 提示符、<code>/</code> 命令也不可用，
   <strong>声音只从 FeatherChat 传进来</strong>（<code>@角色</code> 或私聊把猫娘叫醒）
-  启动时会自动新开一个终端窗口跑 FeatherChat 客户端；在那个窗口里 <code>/quit</code>，
-  猫娘也会跟着一起下班
+  启动时会优先拉起 <code>FeatherSlip_UI.exe</code>（没有则退回 FeatherChat 终端客户端）；
+  在那边退出, 猫娘也会跟着一起下班
 </p>
+
+<h3>MCP 层</h3>
+<p>
+  <code>FeatherChat/mcp_server.py</code> 是一份手写的 stdio JSON-RPC MCP 服务器,
+  四个工具: <code>chat_send</code> / <code>chat_history</code> / <code>chat_wait</code> / <code>chat_status</code>。
+  <code>mcp_http.py</code> 把同一套工具表挂到 <code>127.0.0.1:8001</code> 的 <code>POST /mcp</code> 上,
+  <code>config.yaml</code> 里 <code>optional.mcp_http: true</code> 才随 FeatherSlip 启动
+</p>
+
+<h2>FeatherSlip_UI 桌面前端</h2>
+<p>
+  一个用 .NET MAUI 写的 Windows 桌面客户端, 取代终端里那个聊天模式。它接着 FeatherChat 的
+  <code>/register</code> <code>/msg</code> <code>/history</code> 和 WebSocket,
+  左侧用户、右侧猫娘, 气泡上方带发送者与时间; 顶部一行会显示猫娘正在跑什么工具
+</p>
+<ul>
+  <li><strong>设置页</strong>: 命令台、后端地址一览、显示名</li>
+  <li><strong>诊断页</strong>: FeatherChat / shell_worker / FeatherSlip 三个后端的状态</li>
+  <li>输入 <code>/chat</code> 时优先拉起它, 找不到 <code>FeatherSlip_UI.exe</code> 才退回终端聊天模式</li>
+</ul>
+<p>
+  前端读的是 <code>127.0.0.1:8002</code> 的状态接口: <code>GET /status</code> 给工具/忙碌状态,
+  <code>POST /command</code> 把一条 <code>/</code> 命令送进 FeatherSlip 主循环 (只放行白名单里的只读命令)
+</p>
+<p class="muted">自包含构建 (self-contained + trim), 约 116MB</p>
+<p class="muted">本节由 华夫雨 撰写</p>
 
 <h2>利多卡因文件围栏</h2>
 <p>
@@ -239,7 +281,7 @@
 <tr><th>命令</th><th>作用</th></tr>
 <tr><td><code>/help</code></td><td>列出所有命令</td></tr>
 <tr><td><code>/cost</code></td><td>看上下文 token 占用</td></tr>
-<tr><td><code>/chat</code> <code>/leave</code></td><td>进入 / 退出 FeatherChat 聊天模式</td></tr>
+<tr><td><code>/chat</code> <code>/leave</code></td><td>进入 / 退出聊天模式 (有 <code>FeatherSlip_UI.exe</code> 时优先拉起它)</td></tr>
 <tr><td><code>/dump</code></td><td>把当前上下文存成 Naloxone 存档（可 <code>--Naloxone</code> 恢复）</td></tr>
 <tr><td><code>/clear --yes</code></td><td>清空除 system 外的对话历史</td></tr>
 <tr><td><code>/refill</code></td><td>给图记忆里缺情绪分的节点补分并重建边</td></tr>

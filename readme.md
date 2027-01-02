@@ -22,6 +22,8 @@
 
 - [FeatherChat](#FeatherChat)
 
+- [FeatherSlip_UI](#featherslip_ui-桌面前端)
+
 - [安装&配置](#如何使用-featherslip)
   - [exe单文件](#exe单文件食用指南)
   - [仓库](#仓库版本食用简介)
@@ -46,7 +48,8 @@
 - 无沙箱结构
 - 融合了Agent Harness和RP Chatbot的奇怪架构
 - “轻量化”(项目本身很小巧)
-- 无前端页面(使用CLI)
+- 自带一个 MAUI 桌面前端 (`FeatherSlip_UI`, 可缺省)
+- 默认是 CLI
 
 ---
 
@@ -158,6 +161,17 @@
   - 会直接注入上下文
   - 设计上用于让模型记住一些非常重要的事情
   - 由角色自行控制是否写入以及删除
+  - 每条带元数据: `kind` / `since` / `last_confirmed` / `src`
+- 三个档位 `kind`
+  - `remind` 踩过坑的约束, 永不衰减
+  - `prefer` 偏好, 超过 30 天没被确认会被挂上「待确认」标记 (`suspect`), 再一倍时间只留标题
+  - `watch` 待观察, 14 天没确认就过期; 被确认后升为 `prefer`
+- 过期只看 `last_confirmed` (最后一次被确认的日子), 不看「最近被用过」
+- 过期比例过半时, 注入的印迹末尾会多一行复查提示, 猫娘会自己找空问
+- `recognize` 有 `write` / `confirm` / `delete` 三种模式
+- `engram_scan.py` 另有一个扫描脚本, 只找候选, 不自动写入
+
+> p.s. 这个section是 `华夫雨` 写的
 
 #### 笔记本模块
 笔记本模块分为两个子模块
@@ -194,6 +208,21 @@
    3. 若判官决定启动修正, 则会将原始记忆节点打上标记并在外部文件保存修正后的记忆数据(下次回忆时新旧节点会一起返回)
    4. 告知角色记忆被判官纠正
   
+#### 记忆存储布局 (按 FeatherChat ID 分目录)
+
+```
+memory/<FC ID>/     engram.json / memory.json / memory_cursor.json
+                    mem_meta.json / memgraph/ / raw_memories/
+notebook/<FC ID>/   笔记本 + 相册 + 文档库
+metadata.json       只留一个 default (当前用哪张人格卡)
+```
+
+- 一张人格卡一套独立记忆, 换卡就换一套: 不同卡之间互相看不见对方的记忆、图和笔记
+- `metadata.json` 的 `default` 决定当前是哪张卡 (也就是哪个 FC ID)
+- `mem_meta.json` 装的是当天的会话表与当前会话号
+
+> p.s. 这个section是 `华夫雨` 写的
+
 ---
 
 ### FeatherChat
@@ -208,11 +237,45 @@
   - `/exit` | 
   - `/pause` |
 
+#### MCP 层 (8001 端口)
+- `FeatherChat/mcp_server.py`: stdio JSON-RPC 2.0 (无依赖, 手写), 四个工具 `chat_send` / `chat_history` / `chat_wait` / `chat_status`
+- `FeatherChat/mcp_http.py`: 同一套工具表的 HTTP 版, 默认 `127.0.0.1:8001`, `POST /mcp`
+- 在 `config.yaml` 的 `optional.mcp_http: true` 才会随 FeatherSlip 启动
+- MCP 没有服务端推送, `chat_wait` 只能是轮询
+
+> p.s. 这个section是 `华夫雨` 写的
+
 #### head 模式 (`optional.interface: head`)
 - 不读终端输入(没有 `>` 提示符, `/` 命令不可用)
 - 输入只来自 FeatherChat (`@<alter's FeatherChat ID>` 或私聊唤醒)
-- 启动时自动新开一个终端窗口跑 `FeatherChat` 客户端
-- 退出: 在该客户端内 `/quit`, `FeatherSlip` 与之一起退出; 原终端也可直接关闭
+- 启动时优先拉起 `FeatherSlip_UI.exe` (找不到则退回 `FeatherChat` 终端客户端)
+- 退出: 在客户端/UI 内退出, `FeatherSlip` 与之一起退出; 原终端也可直接关闭
+
+---
+
+### FeatherSlip_UI 桌面前端
+
+一个用 .NET MAUI 写的 Windows 桌面客户端 (`FeatherSlip_UI/`), 取代原来终端里那个聊天模式
+
+- 通过 `FeatherChat` 的 `/register` `/msg` `/history` 和 WebSocket 收发, 自己的 FC 身份是 `ui`
+- 消息气泡分档: 用户与猫娘左右分列, 气泡上方有发送者和时间
+- 顶部一行工具提示: 猫娘在跑什么工具、跑了多久 (读 8002 端口)
+- 设置页: 命令台 / 后端地址一览 / 身份显示名 / 退出按钮
+- 诊断页: FeatherChat、shell_worker、FeatherSlip 三个后端的状态
+- 输入 `/chat` 时会优先拉起它 (找不到 `FeatherSlip_UI.exe` 才退回终端聊天模式)
+- 自包含构建 (self-contained + trim), 约 116MB
+
+#### 8002 状态接口 (ui_status.py)
+
+`127.0.0.1:8002` 上是个只读状态接口, 供前端用:
+
+- `GET /status` -> `tool` / `tool_s` / `last_tool` / `busy` / `session` / `model` / `id`
+- `POST /command` -> `{"command": "/cost"}`, 把一条 `/` 命令送进 FeatherSlip 主循环
+  - 白名单: `/help` `/cost` `/session` `/dump` `/refill` `/stop` `/fence list`
+  - `/exit` `/restart` `/clear` 与围栏增删不开放, 一律 403
+  - 返回 `{"ok": true, "lines": [...], "verdict": "consumed"}`
+
+> p.s. 这个section是 `华夫雨` 写的
 
 ---
 
@@ -238,7 +301,7 @@
   - `/dump` 保存当前对话记录(不会退出程序)
   - `/clear` 清除当前上下文中除 `system prompt` 之外的所有信息 (危险操作, 需要以 **/clear --yes** 方式确认)
   - `/stop` 清除所有多余的 `调用停止标记`
-  - `/chat` 切换至 `FeatherChat` UI
+  - `/chat` 切换至 `FeatherChat` UI (有 `FeatherSlip_UI.exe` 时优先拉起它)
   - `/session` 显示当前会话编号
   - `/exit` 输入后将 **不保存上下文** 直接退出 | 在 `FeatherChat` 模式下仅会退出 `FeatherChat` 回到 `FeatherSlip CLI`
   - `/fence` 对文件围栏进行增减操作 **(进行增删不会主动激活文件围栏)**
@@ -276,7 +339,7 @@
           fence: false #是否启用利多卡因文件围栏(默认关闭)
         ```
   4. 将 `config.yaml.example` 重命名成 `config.yaml`
-  5. 再次双击 `FeatherSlip.exe` 
+  5. 再次双击 `FeatherSlip.exe` (同目录没有 `FeatherSlip_UI` 时会把 `FeatherSlip_UI.zip` 解出来)
   6. 在显示的 `alter switch | 人格选择` 页面选择 `alter` 人格卡(若未在 `alter_storage` 文件夹内放置 `alter` 人格卡请使用默认猫娘人设 (名词为: `预载猫娘` ))
 - #### 仓库版本食用简介
     1. 克隆仓库
