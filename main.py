@@ -43,6 +43,7 @@ import memgraph
 import tqdm
 import judge
 import lidocaine
+import ui_status
 
 if "--fc-client" in sys.argv:
     from FeatherChat import client as _fc_client
@@ -1434,6 +1435,7 @@ def process():
     while True:
         utils.backend_run.wait()
         utils.backend_run.clear()
+        ui_status.update(busy=True)
         t_round = time.perf_counter()
         collectors = {}
         order = []
@@ -1478,6 +1480,7 @@ def process():
             except Exception:
                 pass
             console.simple_renderer(f"{console.RED}后端异常 {failed.detail}{console.RESET}")
+            ui_status.update(busy=False)
             utils.output_pipe.put([])
             continue
         result_list = [collectors[i] for i in order]
@@ -1490,6 +1493,7 @@ def process():
         if result_list:
             messages.append(generate_assistant_round(result_list))
         root.info(f"后端轮次: 工具 {len(result_list)} 个, 耗时 {time.perf_counter() - t_round:.1f}s, 上下文 {len(messages)} 条")
+        ui_status.update(busy=False, messages=len(messages))
         utils.output_pipe.put(result_list)
 
 def generate_assistant_round(collects:list):
@@ -2325,6 +2329,7 @@ def main():
         alter_switch()
         return
     active_send.configure(default)
+    ui_status.update(session=memorizer.session, model=con_core["model"], id=default)
     server_instance = server.server_upline()
     _t1 = datetime.datetime.now().second
     while not server_instance.started or _t1 + 5 < datetime.datetime.now().second:
@@ -2340,6 +2345,11 @@ def main():
             root.info(f"MCP HTTP 服务器已上线 http://{mcp_http.HOST}:{mcp_http.PORT}/mcp")
         except Exception as e:
             root.exception(f"MCP HTTP 服务器启动失败: {type(e).__name__}: {e}")
+    try:
+        ui_status.server_upline()
+        root.info(f"UI 状态接口已上线 http://{ui_status.HOST}:{ui_status.PORT}/status")
+    except Exception as e:
+        root.exception(f"UI 状态接口启动失败: {type(e).__name__}: {e}")
     if utils.head_mode.is_set():
         if active_send.start_chatroom_watcher() is None:
             root.error("head模式: FeatherChat watcher 未启动, 本次不会有任何输入")
@@ -2443,9 +2453,11 @@ def main():
                 start = len(messages)
                 try:
                     renderer.tool_begin(collect["name"] or "tool")
+                    ui_status.tool_begin(collect["name"])
                     toaster.template("tool_call",collect["name"])
                     messages,pos_data = dispatcher(collect,messages,pos_data)
                     renderer.tool_end(True)
+                    ui_status.tool_end(collect["name"])
                     toaster.template("tool_call_finish",collect["name"])
                     root.info(f"工具 {collect['name']} 完成, 上下文 {len(messages)} 条")
                 except InterruptedError:
