@@ -6,7 +6,7 @@
     xmlns:local="clr-namespace:FeatherSlip_UI"
     Title="FeatherSlip"
     BackgroundColor="{DynamicResource PageBackgroundColor}"
-    TitleColor="White"
+    TitleColor="Black"
     FlyoutBehavior="Flyout"
     FlyoutBackgroundColor="{DynamicResource TertiaryTextColor}">
     <FlyoutItem Title="聊天" Route="chat">
