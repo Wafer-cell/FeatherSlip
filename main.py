@@ -2013,6 +2013,7 @@ def command_dispatcher(command:str) -> str:
 
     def say(text:str):
         console.simple_renderer(f" · {text}")
+        ui_status.say(text)
 
     if com in ("help", "h"):
         for name, desc in COMMAND_HELP:
@@ -2387,6 +2388,8 @@ def main():
                     continue
                 if dat.startswith("/"):
                     verdict = command_dispatcher(dat)
+                    if utils.input_source == "ui":
+                        ui_status.finish_command(verdict)
                     if verdict == "exit":
                         root.debug(f"full messages: {str(messages)}")
                         root.info("已通过 /exit 退出")

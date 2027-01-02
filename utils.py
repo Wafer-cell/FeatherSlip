@@ -58,6 +58,8 @@ high_command_out_pipe = queue.Queue()
 pause = threading.Event()
 active_send = threading.Event()
 active_send_reason = queue.Queue()
+ui_send = threading.Event()
+ui_send_reason = queue.Queue()
 in_chat_mode = threading.Event()
 input_source = "user"
 head_mode = threading.Event()
@@ -94,6 +96,12 @@ def customized_input(prompt:str = ""):
                 sys.stdout.flush()
                 input_source = "active_send"
                 return active_send_reason.get()
+            elif ui_send.is_set():
+                ui_send.clear()
+                sys.stdout.write("\r \r")
+                sys.stdout.flush()
+                input_source = "ui"
+                return ui_send_reason.get()
             else:
                 pass
 
@@ -102,6 +110,10 @@ def headless_input(prompt:str = ""):
     while True:
         if head_exit.is_set():
             return ""
+        if ui_send.is_set():
+            ui_send.clear()
+            input_source = "ui"
+            return ui_send_reason.get()
         if active_send.wait(0.1):
             active_send.clear()
             reason = active_send_reason.get()

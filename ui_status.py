@@ -2,10 +2,11 @@ import os
 import threading
 import time
 
-from fastapi import FastAPI
+from fastapi import Body, FastAPI, HTTPException
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("FS_UI_PORT", "8002"))
+ALLOWED_COMMANDS = ("help", "cost", "session", "dump", "fence", "refill", "stop")
 
 app = FastAPI()
 _lock = threading.Lock()
@@ -54,7 +55,62 @@ def status():
         d = dict(_ST)
     if d.get("tool_since"):
         d["tool_s"] = round(time.time() - d["tool_since"], 1)
+    d["commands"] = list(ALLOWED_COMMANDS)
     return d
+
+
+class _Pending:
+    def __init__(self):
+        self.lines = []
+        self.verdict = None
+        self.event = threading.Event()
+
+
+_current = None
+
+
+def say(text):
+    cur = _current
+    if cur is not None:
+        try:
+            cur.lines.append(text)
+        except Exception:
+            pass
+
+
+def finish_command(verdict):
+    cur = _current
+    if cur is None:
+        return
+    cur.verdict = verdict
+    cur.event.set()
+
+
+@app.post("/command")
+def command(payload: dict = Body(...), wait: float = 10.0):
+    global _current
+    text = str(payload.get("command") or "").strip()
+    if not text.startswith("/"):
+        raise HTTPException(400, "command 必须以 / 开头")
+    body = text[1:].strip()
+    name = body.split(maxsplit=1)[0].lower() if body else ""
+    if name not in ALLOWED_COMMANDS:
+        raise HTTPException(403, "这条命令不允许从 UI 发起: %s" % name)
+    with _lock:
+        if _current is not None:
+            raise HTTPException(409, "上一条命令还没回来")
+        pending = _Pending()
+        _current = pending
+    try:
+        import utils
+        utils.ui_send_reason.put(text)
+        utils.ui_send.set()
+        got = pending.event.wait(wait)
+    finally:
+        _current = None
+    if not got:
+        return {"ok": False, "lines": [], "error": "FS 没有在 %gs 内处理这条命令" % wait}
+    return {"ok": True, "lines": pending.lines, "verdict": pending.verdict}
 
 
 def server_upline():
