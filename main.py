@@ -1861,10 +1861,10 @@ def _chat_send_line(text:str):
 
 
 def _graph_dir() -> str:
-    if not utils.ablation_enabled("graph"):
-        return str(utils.memory_root() / "memgraph" / "main")
-    d = os.environ.get("FS_V2_GRAPH_DIR", "./memgraph/main")
-    return d if os.path.isabs(d) else os.path.normpath(os.path.join(BASE_DIR, d))
+    d = os.environ.get("FS_V2_GRAPH_DIR", "")
+    if d:
+        return d if os.path.isabs(d) else os.path.normpath(os.path.join(BASE_DIR, d))
+    return str(utils.memory_root() / "memgraph" / "main")
 
 
 _FENCE: list[lidocaine.Fence | None] = [None]

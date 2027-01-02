@@ -10,11 +10,8 @@ grid.png
 log.log
 Naloxone*.drug
 Naloxone*.drug.prev
-strange_memories
 ptc.py
 metadata.json
-backups
-plans
 logs/
 memory/
 notebook/
@@ -27,13 +24,9 @@ build/
 dist/
 FeatherSlip.spec
 hooks/
-persona.txt
-TODO.md
 alter_storage/*
 !alter_storage/preload.md
 FeatherPod
-_nb3
 fence.txt
-
 ablation_work/
 FeatherSlip_Ablation.txt
