@@ -6,7 +6,9 @@
              BackgroundColor="{DynamicResource PageBackgroundColor}">
 
     <Grid RowDefinitions="Auto,*,Auto" ColumnDefinitions="*" RowSpacing="5">
-        <ScrollView Padding="5" Grid.Column="0" Grid.Row="1">
+        <Label Grid.Column="0" Grid.Row="0" x:Name="ToolHint" FontSize="12" Padding="8,2,0,0"
+               TextColor="{DynamicResource PrimaryTextColor}"/>
+        <ScrollView x:Name="Area" Padding="5" Grid.Column="0" Grid.Row="1">
             <Grid x:Name="ChatArea" ColumnDefinitions="*,*,*,*,*" RowSpacing="8" ColumnSpacing="10"/>
         </ScrollView>
         <Grid Grid.Column="0" Grid.Row="2" ColumnDefinitions="*,Auto" RowDefinitions="*" ColumnSpacing="5" Padding="5">

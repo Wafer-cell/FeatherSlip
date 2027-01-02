@@ -9,10 +9,10 @@
     TitleColor="White"
     FlyoutBehavior="Flyout"
     FlyoutBackgroundColor="{DynamicResource TertiaryTextColor}">
-    <FlyoutItem Title="聊天" Route="MainPage" >
+    <FlyoutItem Title="聊天" Route="chat">
         <ShellContent
             ContentTemplate="{DataTemplate local:MainPage}"
-            Route="MainPage" />
+            Route="chat" />
     </FlyoutItem>
     <Shell.FlyoutFooter>
         <StackLayout Padding="5" Orientation="Horizontal" Spacing="5">

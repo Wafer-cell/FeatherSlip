@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="FeatherSlip_UI.DiagPage"
+             Title="诊断"
+             BackgroundColor="{DynamicResource PageBackgroundColor}">
+    <Grid RowDefinitions="Auto,*" Padding="8" RowSpacing="8">
+        <Button Grid.Row="0" Text="刷新" Clicked="OnRefresh"
+                BackgroundColor="{DynamicResource SecondaryTextColor}"/>
+        <ScrollView Grid.Row="1">
+            <Label x:Name="Out" FontSize="13" TextColor="{DynamicResource PrimaryTextColor}"/>
+        </ScrollView>
+    </Grid>
+</ContentPage>

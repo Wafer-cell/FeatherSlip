@@ -1,25 +1,32 @@
-﻿namespace FeatherSlip_UI
+namespace FeatherSlip_UI
 {
     public partial class AppShell : Shell
     {
         public AppShell()
         {
             InitializeComponent();
+            Routing.RegisterRoute("settings", typeof(SettingsPage));
+            Routing.RegisterRoute("diag", typeof(DiagPage));
         }
 
-        private void SettingsClicked(object sender, EventArgs e)
+        private async void SettingsClicked(object sender, EventArgs e)
         {
-
+            FlyoutIsPresented = false;
+            await GoToAsync("settings");
         }
 
-        private void DiagClicked(object sender, EventArgs e)
+        private async void DiagClicked(object sender, EventArgs e)
         {
-
+            FlyoutIsPresented = false;
+            await GoToAsync("diag");
         }
 
-        private void BackendShutdownClicked(object sender, EventArgs e)
+        private async void BackendShutdownClicked(object sender, EventArgs e)
         {
-
+            FlyoutIsPresented = false;
+            var parts = (await Backend.Participants()).Where(p => p != Backend.UiId).ToList();
+            if (parts.Count == 0) return;
+            await Backend.Send(Backend.UiId, "exit", parts, new Dictionary<string, object> { ["kind"] = "exit" });
         }
     }
 }
