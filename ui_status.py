@@ -96,6 +96,8 @@ def command(payload: dict = Body(...), wait: float = 10.0):
     name = body.split(maxsplit=1)[0].lower() if body else ""
     if name not in ALLOWED_COMMANDS:
         raise HTTPException(403, "这条命令不允许从 UI 发起: %s" % name)
+    if name == "fence" and body.split(maxsplit=2)[1:2] not in (["list"], []):
+        raise HTTPException(403, "从 UI 只能 /fence list, 加减围栏请在终端里做")
     with _lock:
         if _current is not None:
             raise HTTPException(409, "上一条命令还没回来")
